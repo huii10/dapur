@@ -1,0 +1,163 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=DM+Serif+Display:ital@0;1&family=Manrope:wght@400;500;600;650;700;750;800&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'DM Sans', sans-serif;
+  --font-display: 'Manrope', sans-serif;
+  --font-editorial: 'DM Serif Display', Georgia, serif;
+  --color-cream: #fafbf6;
+  --color-ink: #344739;
+  --color-forest: #415b43;
+  --color-sage: #82946a;
+  --color-sage-light: #ecf1e2;
+  --color-muted: #8b937e;
+  --color-line: #e7eadd;
+  --color-orange: #d8985e;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button,
+  a,
+  select,
+  [role='button'] {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button,
+  select {
+    cursor: pointer;
+  }
+  button {
+    transition:
+      background-color 0.2s,
+      color 0.2s,
+      border-color 0.2s,
+      box-shadow 0.2s;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #839767;
+    outline-offset: 4px;
+  }
+  ::selection {
+    background: #dce6ce;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.steam {
+  position: absolute;
+  bottom: 0;
+  width: 14px;
+  height: 42px;
+  border-left: 2px solid #a2ad9390;
+  border-radius: 50%;
+  filter: blur(1px);
+  animation: steam-rise 3s infinite ease-out;
+}
+.steam-one {
+  left: 20%;
+  animation-delay: 0s;
+}
+.steam-two {
+  left: 47%;
+  animation-delay: 1s;
+  height: 52px;
+}
+.steam-three {
+  left: 73%;
+  animation-delay: 2s;
+}
+.urgent-card {
+  animation: urgent-nudge 5s ease-in-out infinite;
+}
+.receipt-paper::before,
+.receipt-paper::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 8px;
+  background-size: 12px 12px;
+}
+.receipt-paper::before {
+  top: -7px;
+  background-image:
+    linear-gradient(135deg, transparent 50%, #fffef6 50%),
+    linear-gradient(225deg, transparent 50%, #fffef6 50%);
+}
+.receipt-paper::after {
+  bottom: -7px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #fffef6 50%),
+    linear-gradient(-45deg, transparent 50%, #fffef6 50%);
+}
+.figma-custom-code-fragment {
+  display: contents;
+}
+.figma-bypass-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2147483647;
+  transform: translateY(-150%);
+  border-radius: 6px;
+  background: #344739;
+  color: #fff;
+  padding: 8px 12px;
+  font:
+    600 14px/1.2 system-ui,
+    sans-serif;
+  text-decoration: none;
+}
+.figma-bypass-link:focus {
+  transform: translateY(0);
+}
+@keyframes steam-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scaleX(0.7) rotate(5deg);
+  }
+  30% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-20px) scaleX(1.15) rotate(-8deg);
+  }
+}
+@keyframes urgent-nudge {
+  0%,
+  86%,
+  100% {
+    transform: rotate(0);
+  }
+  89% {
+    transform: rotate(-0.8deg);
+  }
+  92% {
+    transform: rotate(0.8deg);
+  }
+  95% {
+    transform: rotate(-0.4deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
