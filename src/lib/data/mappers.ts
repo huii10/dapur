@@ -22,11 +22,15 @@ export function mapPreferences(row: any): Preferences {
 export function mapPantryItem(row: any): PantryItem {
   return {
     id: row.id,
-    name: row.name,
-    localName: row.local_name,
+    name: row.ingredient?.canonical_name ?? row.name,
+    localName: row.ingredient?.local_name ?? row.local_name,
+    ingredientId: row.ingredient_id ?? null,
+    scientificName: row.ingredient?.scientific_name ?? null,
     grams: row.grams,
     days: row.days,
-    icon: row.icon,
+    icon: row.ingredient_id
+      ? `/ingredients/image/${row.ingredient_id}`
+      : row.icon,
     category: row.category,
   }
 }

@@ -56,6 +56,7 @@ import type {
   Meal,
   ChefCard,
   Preferences,
+  ReceiptIngredient,
 } from '@/lib/data/types'
 import { scanReceipt } from '@/lib/api/receipt-scanning'
 import { createChefCard, createPantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePreferences } from '@/lib/data/actions'
@@ -109,7 +110,7 @@ export default function DapurMate({
   const [receiptStage, setReceiptStage] = useState<'start' | 'review' | 'done'>('start')
   const [receiptPreview, setReceiptPreview] = useState('')
   const [receiptText, setReceiptText] = useState<string>('')
-  const [receiptItems, setReceiptItems] = useState<PantryItem[]>([])
+  const [receiptItems, setReceiptItems] = useState<ReceiptIngredient[]>([])
   const [receiptChosen, setReceiptChosen] = useState<String[]>([])
   const [communityFilter, setCommunityFilter] = useState('All remixes')
   const [addName, setAddName] = useState('')
@@ -167,6 +168,10 @@ export default function DapurMate({
       if (generationRef.current) clearTimeout(generationRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    if (ready) void fetch('/api/ingredient-images/process', { method: 'POST' }).catch(() => {})
+  }, [ready])
 
   // Save Local Data
   useEffect(() => {
@@ -491,6 +496,7 @@ export default function DapurMate({
     try {
       const updatedPantry = await stockReceiptItems(incoming)
       setPantry(updatedPantry)
+      void fetch('/api/ingredient-images/process', { method: 'POST' }).catch(() => {})
 
       setReceiptStage('done')
       setToast(
@@ -1504,8 +1510,10 @@ export default function DapurMate({
                       <div className="text-left">
                         <p className="text-sm font-semibold">{item.name}</p>
                         <p className="mt-1 text-[10px] text-muted">
-                          {item.grams}g · approx. {item.days} days in fridge
+                          {item.quantityDescription ?? (item.grams > 0 ? `${item.grams}g` : 'Quantity not stated')} · approx. {item.days} days in fridge
                         </p>
+                        {item.localName && item.localName !== item.name && <p className="text-[10px] text-sage">{item.localName}</p>}
+                        <p className="mt-1 text-[9px] text-muted/80">Receipt: {item.originalDescription}</p>
                       </div>
                       <span
                         className={`ml-auto grid size-5 place-items-center rounded-full border ${receiptChosen.includes(item.id) ? 'border-forest bg-forest text-white' : 'border-line'}`}

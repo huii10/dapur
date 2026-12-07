@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { X, CookingPot, ShoppingBasket, Package, Milk, Beef } from 'lucide-react'
 import Image from 'next/image'
 import { ingredientImageForName } from './utils/pantry-icon'
@@ -14,6 +14,50 @@ export function Food({
   name: string
   className?: string
 }) {
+  const imageEndpoint = icon?.startsWith('/ingredients/image/') ? icon : null
+  const [resolvedIngredientImage, setResolvedIngredientImage] = useState<string | null>(null)
+
+  useEffect(() => {
+    setResolvedIngredientImage(null)
+    if (!imageEndpoint) return
+
+    let active = true
+    let attempts = 0
+    let timer: ReturnType<typeof setTimeout>
+    const checkImage = async () => {
+      try {
+        const response = await fetch(imageEndpoint, { method: 'HEAD', cache: 'no-store' })
+        const status = response.headers.get('x-ingredient-image-status')
+        if (!active) return
+        if (status === 'ready') {
+          setResolvedIngredientImage(`${imageEndpoint}?v=${Date.now()}`)
+          return
+        }
+      } catch {}
+      attempts += 1
+      if (active && attempts < 30) timer = setTimeout(checkImage, 2500)
+    }
+    timer = setTimeout(checkImage, 1200)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [imageEndpoint])
+
+  if (resolvedIngredientImage) {
+    return (
+      <Image
+        src={resolvedIngredientImage}
+        width={160}
+        height={160}
+        alt={name}
+        loading="eager"
+        className={`object-contain mix-blend-multiply ${className}`}
+        draggable={false}
+      />
+    )
+  }
+
   if (icon) {
     if (icon.startsWith('https://') || icon.startsWith('http://'))
       return (

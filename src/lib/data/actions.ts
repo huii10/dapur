@@ -8,6 +8,7 @@ import type {
   PantryItem,
   Meal,
   ChefCard,
+  ReceiptIngredient,
 } from './types'
 import { mapChefCard, mapPantryItem } from './mappers'
 import { z } from 'zod'
@@ -64,6 +65,17 @@ export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
   if (userError) throw userError
   if (!userData.user) throw new Error('Unauthorized')
 
+  const { data: ingredient, error: ingredientError } = await supabase.rpc('resolve_ingredient', {
+    p_canonical_name: parsed.data.name,
+    p_local_name: parsed.data.localName,
+    p_scientific_name: null,
+    p_product_identity: null,
+    p_kind: 'biological',
+    p_category: parsed.data.category,
+    p_aliases: [],
+  })
+  if (ingredientError || !ingredient) throw ingredientError ?? new Error('Could not link ingredient')
+
   const { data: item, error } = await supabase
     .from('pantry_items')
     .insert({
@@ -74,6 +86,7 @@ export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
       days: parsed.data.days,
       category: parsed.data.category,
       icon: parsed.data.icon,
+      ingredient_id: ingredient.id,
     })
     .select('*')
     .single()
@@ -137,18 +150,40 @@ export async function updatePantryItems(
 }
 
 export async function stockReceiptItems(
-  items: Omit<PantryItem, 'id'>[]
+  items: ReceiptIngredient[]
 ): Promise<PantryItem[]> {
   if (!items.length) return []
+
+  const receiptItemsSchema = z.array(z.object({
+    id: z.string().uuid(),
+    ingredientId: z.string().uuid(),
+    name: z.string().trim().min(1).max(100),
+    localName: z.string().trim().max(100),
+    scientificName: z.string().trim().max(160).nullable(),
+    originalDescription: z.string().trim().min(1).max(200),
+    quantityDescription: z.string().trim().max(80).nullable(),
+    ingredientKind: z.enum(['biological', 'packaged_product']),
+    productIdentity: z.string().trim().max(160).nullable(),
+    aliases: z.array(z.object({ name: z.string().trim().min(1).max(100), language: z.string().trim().min(2).max(12) })).max(15),
+    grams: z.number().int().min(0).max(10_000),
+    days: z.number().int().min(0).max(365),
+    category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+    icon: z.enum(['tomato.webp','tofu.webp','mushroom.webp','kangkung.webp','eggs.webp','chicken.webp','carrot.webp','cabbage.webp']).nullable(),
+  })).max(50)
+  const parsed = receiptItemsSchema.safeParse(items)
+  if (!parsed.success) throw new Error('Receipt items have invalid ingredient details.')
 
   const supabase = await getSupabase()
 
   const { data, error } = await supabase.rpc(
     'stock_receipt_items',
     {
-      items: items.map(item => ({
+      items: parsed.data.map(item => ({
         name: item.name,
         localName: item.localName,
+        ingredientId: item.ingredientId,
+        originalDescription: item.originalDescription,
+        quantityDescription: item.quantityDescription,
         grams: item.grams,
         days: item.days,
         category: item.category,

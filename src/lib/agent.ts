@@ -1,14 +1,33 @@
 
 import OpenAI from "openai";
+import { z } from 'zod'
 
 import type {
   PantryItem,
   Preferences,
   Meal
 } from '@/lib/data/types'
+import type { ReceiptIngredient } from '@/lib/data/types'
 
 const chatModelName = "ilmu-mini-v3.3"
 const ocrModelName = "ilmu-vision-v1.3"
+
+const ReceiptIngredientSchema = z.object({
+  originalDescription: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(100),
+  localName: z.string().trim().max(100).default(''),
+  scientificName: z.string().trim().max(160).nullable().default(null),
+  aliases: z.array(z.object({
+    name: z.string().trim().min(1).max(100),
+    language: z.string().trim().min(2).max(12),
+  })).max(15).default([]),
+  ingredientKind: z.enum(['biological', 'packaged_product']),
+  productIdentity: z.string().trim().max(160).nullable().default(null),
+  quantityDescription: z.string().trim().max(80).nullable().default(null),
+  grams: z.number().int().min(0).max(10_000),
+  category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+  days: z.number().int().min(0).max(365),
+})
 
 const agentClient = new OpenAI({
   apiKey: process.env.AGENT_API_KEY,
@@ -210,39 +229,28 @@ export async function extractReceiptText(
 // Convert receipt text into structured ingredients
 export async function extractReceiptIngredients(
   receiptText: string,
-): Promise<Omit<PantryItem, 'id'>[]> {
+): Promise<Omit<ReceiptIngredient, 'id' | 'ingredientId'>[]> {
   try {
     const prompt = `
-            You are an ingredient extraction assistant for DapurMate,
-            a Malaysian home cooking application.
+      Extract food ingredients and edible packaged products from the receipt text.
+      Preserve each exact source line in originalDescription. Ignore non-food items,
+      prices, taxes, discounts, totals, and store details. Standardize name to a
+      concise common ingredient/product name. Add Malay and English aliases when
+      confidently known; use language tags such as en and ms. Use a scientific
+      name only when the species is confidently identifiable; otherwise null.
+      Mark biological ingredients as biological. Mark branded or formulated food
+      products as packaged_product and identify them by their product name; never
+      invent a scientific name for a packaged product. Keep quantityDescription
+      only when stated on the receipt. Convert to grams only for an explicit mass
+      quantity with a reliable conversion; otherwise grams is 0. Never infer a
+      weight. Categorize as Vegetables, Protein, or Pantry. Estimate typical
+      storage days. Return at most 50 items, as JSON with an items array matching:
+      {"originalDescription":"...","name":"...","localName":"...",
+      "scientificName":null,"aliases":[{"name":"...","language":"ms"}],
+      "ingredientKind":"biological","productIdentity":null,
+      "quantityDescription":null,"grams":0,"category":"Pantry","days":5}
 
-            Extract actual food ingredients from this receipt:
-
-            ${receiptText}
-
-            Rules:
-            - Ignore non-food products.
-            - Ignore prices, discounts and taxes.
-            - Convert product descriptions into common ingredient names.
-            - Provide Malaysian local names when possible.
-            - Never invent quantities or weights.
-            - If weight is unknown, use 0.
-            - Categorize ingredients as Vegetables, Protein or Pantry.
-            - Estimate typical fridge shelf life in whole days.
-            - Do not create IDs or icons.
-            
-            Return ONLY a valid JSON object matching this structure:
-            {
-                "items": [
-                    {
-                        "name": "Chicken Breast",
-                        "localName": "Dada Ayam",
-                        "grams": 500,
-                        "category": "Protein"
-                        "days": 5
-                    }
-                ]
-            }
+      Receipt text:\n${receiptText.slice(0, 12000)}
         `;
 
     const response = await agentClient.chat.completions.create({
@@ -269,11 +277,21 @@ export async function extractReceiptIngredients(
     }
 
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed.items)) {
-      throw new Error("Invalid AI response: items must be an array");
-    }
+    if (!Array.isArray(parsed.items)) throw new Error('Invalid AI response: items must be an array')
 
-    return parsed.items as Omit<PantryItem, 'id'>[];
+    return z.array(ReceiptIngredientSchema).max(50).parse(parsed.items).map((item) => ({
+      ...item,
+      scientificName: item.ingredientKind === 'biological'
+        && item.scientificName
+        && /^[A-Z][a-z-]+(?:\s(?:[a-z][a-z-]+|×|[A-Z][a-z-]+)){1,3}$/.test(item.scientificName)
+        ? item.scientificName
+        : null,
+      productIdentity: item.ingredientKind === 'packaged_product'
+        ? item.productIdentity || item.name
+        : null,
+      localName: item.localName || item.name,
+      icon: null,
+    }))
 
   } catch (error) {
     throw new Error("Unable to extract receipt ingredients. Please try again.");

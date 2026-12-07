@@ -10,6 +10,7 @@ import {
   debugTime,
 } from '@/lib/debug'
 import { randomUUID } from 'crypto'
+import { createClient } from '@/lib/supabase/server'
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
 
@@ -26,10 +27,16 @@ export async function POST(request: NextRequest) {
   debugLog(requestId, 'REQUEST_RECEIVED', {
     method: request.method,
     url: request.url,
-    headers: Object.fromEntries(request.headers.entries()),
+    headers: Object.fromEntries([...request.headers.entries()].filter(([name]) => !['authorization', 'cookie', 'set-cookie'].includes(name.toLowerCase()))),
   })
 
   try {
+    const supabase = await createClient()
+    const { data: authData, error: authError } = await supabase.auth.getUser()
+    if (authError || !authData.user) {
+      return NextResponse.json({ error: 'Sign in to scan a receipt.', requestId }, { status: 401 })
+    }
+
     const formStart = performance.now()
 
     const formData = await request.formData()
@@ -42,11 +49,10 @@ export async function POST(request: NextRequest) {
         key,
         value: value instanceof File
           ? {
-              name: value.name,
               type: value.type,
               size: value.size,
             }
-          : value,
+          : typeof value,
       })),
     })
 
@@ -64,7 +70,6 @@ export async function POST(request: NextRequest) {
     }
 
     debugLog(requestId, 'FILE_RECEIVED', {
-      name: file.name,
       type: file.type,
       size: file.size,
     })
@@ -90,7 +95,6 @@ export async function POST(request: NextRequest) {
     const ocrStart = performance.now()
 
     debugLog(requestId, 'OCR_INPUT', {
-      fileName: file.name,
       fileType: file.type,
       fileSize: file.size,
     })
@@ -98,14 +102,35 @@ export async function POST(request: NextRequest) {
     const text = await extractReceiptText(file)
 
     debugTime(requestId, 'OCR_COMPLETED', ocrStart)
-    debugLog(requestId, 'OCR_OUTPUT', text)
+    debugLog(requestId, 'OCR_OUTPUT', { characterCount: text.length })
 
     // Ingredient extraction
     const ingredientStart = performance.now()
 
-    debugLog(requestId, 'INGREDIENT_EXTRACTION_INPUT', text)
-
-    const items = await extractReceiptIngredients(text)
+    const extractedItems = await extractReceiptIngredients(text)
+    const items = await Promise.all(extractedItems.map(async (item) => {
+      const { data: ingredient, error } = await supabase.rpc('resolve_ingredient', {
+        p_canonical_name: item.name,
+        p_local_name: item.localName || null,
+        p_scientific_name: item.scientificName,
+        p_product_identity: item.ingredientKind === 'packaged_product'
+          ? item.productIdentity ?? item.name
+          : null,
+        p_kind: item.ingredientKind,
+        p_category: item.category,
+        p_aliases: item.aliases,
+      })
+      if (error || !ingredient) throw error ?? new Error('Ingredient matching failed')
+      return {
+        ...item,
+        id: randomUUID(),
+        ingredientId: ingredient.id,
+        name: ingredient.canonical_name,
+        localName: ingredient.local_name ?? item.localName,
+        scientificName: ingredient.scientific_name,
+        icon: null,
+      }
+    }))
 
     debugTime(
       requestId,
@@ -113,7 +138,7 @@ export async function POST(request: NextRequest) {
       ingredientStart,
     )
 
-    debugLog(requestId, 'INGREDIENT_EXTRACTION_OUTPUT', items)
+    debugLog(requestId, 'INGREDIENT_EXTRACTION_OUTPUT', { itemCount: items.length })
 
     // Final response
     const responseBody = {
@@ -122,7 +147,7 @@ export async function POST(request: NextRequest) {
       requestId,
     }
 
-    debugLog(requestId, 'FINAL_RESPONSE', responseBody)
+    debugLog(requestId, 'FINAL_RESPONSE', { requestId, itemCount: items.length })
     debugTime(requestId, 'TOTAL_REQUEST_TIME', start)
 
     return NextResponse.json(responseBody)

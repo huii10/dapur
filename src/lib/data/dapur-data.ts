@@ -20,7 +20,7 @@ export async function getDapurData(): Promise<DapurData> {
   const [preferencesResult, pantryResult, chefCardsResult, feedResult] = await Promise.all([
     supabase.from('preferences').select('*').maybeSingle(),
 
-    supabase.from('pantry_items').select('*'),
+    supabase.from('pantry_items').select('*, ingredient:ingredients!pantry_items_ingredient_id_fkey(canonical_name,local_name,scientific_name,image_path,image_status)'),
 
     supabase.from('chef_cards').select('*').eq('user_id', user.id).eq('shared', false),
 

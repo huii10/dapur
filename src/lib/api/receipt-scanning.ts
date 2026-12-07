@@ -1,12 +1,12 @@
 
-import type { PantryItem } from "@/lib/data/types"
+import type { ReceiptIngredient } from "@/lib/data/types"
 
 // Scan Receipt using AI API
 export async function scanReceipt(
   file: File,
 ): Promise<{
   text: string
-  items: PantryItem[]
+  items: ReceiptIngredient[]
 }> {
   try {
     const formData = new FormData()
@@ -29,7 +29,7 @@ export async function scanReceipt(
 
     return {
       text: data.text,
-      items: data.items as PantryItem[],
+      items: data.items as ReceiptIngredient[],
     }
   } catch (error) {
     console.error('scanReceipt error:', error)
