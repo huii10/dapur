@@ -77,6 +77,7 @@ export default function DapurMate({
 }) {
   const displayName = initialData.userName || 'Home cook'
   const displayInitial = displayName.charAt(0).toUpperCase()
+
   const fileRef = useRef<HTMLInputElement>(null)
   const generationRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -1836,6 +1837,7 @@ export default function DapurMate({
       )}
       {finished && (
         <MintCard
+          displayName={displayName}
           meal={finished}
           onClose={() => setFinished(null)}
           onMint={async (note, shared) => {
@@ -1844,7 +1846,7 @@ export default function DapurMate({
                 meal: finished,
                 note,
                 shared,
-                chef: 'Aina Z.',
+                chef: displayName,
                 date: new Date().toISOString(),
               }
             )
@@ -2557,13 +2559,15 @@ async function downloadCard(card: ChefCard, notify: (text: string) => void) {
 }
 
 function MintCard({
+  displayName,
   meal,
   onClose,
   onMint,
 }: {
+  displayName: string,
   meal: Meal
   onClose: () => void
-  onMint: (note: string, shared: boolean) => Promise<ChefCard>
+  onMint: (note: string, shared: boolean) => Promise<ChefCard>,
 }) {
   const [note, setNote] = useState('')
   const [shared, setShared] = useState(false)
@@ -2649,7 +2653,7 @@ function MintCard({
               meal,
               note,
               shared,
-              chef: 'Aina Z.',
+              chef: `${displayName}`,
               date: new Date().toISOString(),
             }
             setCreated(card)
