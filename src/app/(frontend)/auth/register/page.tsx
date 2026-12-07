@@ -1,14 +1,15 @@
-
 'use client'
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { signUp } from '@/lib/auth/client'
+import AuthShell from '../AuthShell'
 
 export default function RegisterPage() {
   const router = useRouter()
 
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -21,6 +22,12 @@ export default function RegisterPage() {
 
     setError('')
     setSuccess('')
+
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setError('Please enter your name.')
+      return
+    }
 
     if (password.length < 6) {
       setError('Password must be at least 6 characters.')
@@ -35,21 +42,17 @@ export default function RegisterPage() {
     setLoading(true)
 
     try {
-      const data = await signUp(email, password)
+      const data = await signUp(email, password, trimmedName)
 
       if (data.session) {
         router.replace('/')
         router.refresh()
       } else {
-        setSuccess(
-          'Registration successful! Please check your email to confirm your account.'
-        )
+        setSuccess('Registration successful! Please check your email to confirm your account.')
       }
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to create your account. Please try again.'
+        err instanceof Error ? err.message : 'Unable to create your account. Please try again.',
       )
     } finally {
       setLoading(false)
@@ -57,153 +60,126 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-stone-50 px-4 py-12">
-      <div className="w-full max-w-md">
-
-        {/* Branding */}
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-green-700 text-2xl font-bold text-white shadow-lg shadow-green-700/20">
-            D
-          </div>
-
-          <h1 className="text-3xl font-bold tracking-tight text-stone-900">
-            Dapur
-          </h1>
-
-          <p className="mt-2 text-sm text-stone-500">
-            Your kitchen, smarter and simpler.
-          </p>
+    <AuthShell
+      eyebrow="Get started"
+      title="Make room for good meals."
+      description="Create an account to keep your pantry and meal ideas close at hand."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="name" className="mb-2 block text-sm font-semibold text-ink">
+            Your name
+          </label>
+          <input
+            id="name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Aina"
+            autoComplete="name"
+            maxLength={80}
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
+          <p className="mt-1.5 text-xs text-muted">We’ll use this to personalize your kitchen.</p>
         </div>
 
-        {/* Registration Card */}
-        <div className="rounded-2xl border border-stone-200 bg-white p-8 shadow-sm sm:p-10">
+        {/* Email */}
+        <div>
+          <label htmlFor="email" className="mb-2 block text-sm font-semibold text-ink">
+            Email address
+          </label>
 
-          <div className="mb-7">
-            <h2 className="text-2xl font-semibold text-stone-900">
-              Create an account
-            </h2>
-
-            <p className="mt-2 text-sm text-stone-500">
-              Start organizing your pantry and planning your meals.
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-
-            {/* Email */}
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-2 block text-sm font-medium text-stone-700"
-              >
-                Email address
-              </label>
-
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                autoComplete="email"
-                required
-                className="w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/20"
-              />
-            </div>
-
-            {/* Password */}
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-2 block text-sm font-medium text-stone-700"
-              >
-                Password
-              </label>
-
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                autoComplete="new-password"
-                minLength={6}
-                required
-                className="w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/20"
-              />
-            </div>
-
-            {/* Confirm Password */}
-            <div>
-              <label
-                htmlFor="confirmPassword"
-                className="mb-2 block text-sm font-medium text-stone-700"
-              >
-                Confirm password
-              </label>
-
-              <input
-                id="confirmPassword"
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter your password"
-                autoComplete="new-password"
-                required
-                className="w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/20"
-              />
-            </div>
-
-            {/* Error */}
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600"
-              >
-                {error}
-              </div>
-            )}
-
-            {/* Success */}
-            {success && (
-              <div
-                role="status"
-                className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700"
-              >
-                {success}
-              </div>
-            )}
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading || !!success}
-              className="flex w-full items-center justify-center rounded-xl bg-green-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-green-800 focus:outline-none focus:ring-2 focus:ring-green-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loading ? 'Creating account...' : 'Create account'}
-            </button>
-
-          </form>
-
-          {/* Login Link */}
-          <div className="mt-7 border-t border-stone-100 pt-6 text-center">
-            <p className="text-sm text-stone-500">
-              Already have an account?{' '}
-              <Link
-                href="/auth/login"
-                className="font-semibold text-green-700 hover:text-green-800"
-              >
-                Sign in
-              </Link>
-            </p>
-          </div>
+          <input
+            id="email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
         </div>
 
-        <p className="mt-6 text-center text-xs text-stone-400">
-          © {new Date().getFullYear()} Dapur. Made for your kitchen.
+        {/* Password */}
+        <div>
+          <label htmlFor="password" className="mb-2 block text-sm font-semibold text-ink">
+            Password
+          </label>
+
+          <input
+            id="password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="At least 6 characters"
+            autoComplete="new-password"
+            minLength={6}
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
+        </div>
+
+        {/* Confirm Password */}
+        <div>
+          <label htmlFor="confirmPassword" className="mb-2 block text-sm font-semibold text-ink">
+            Confirm password
+          </label>
+
+          <input
+            id="confirmPassword"
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter your password"
+            autoComplete="new-password"
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
+
+        {/* Success */}
+        {success && (
+          <div
+            role="status"
+            className="rounded-xl border border-sage-light bg-sage-light px-4 py-3 text-sm text-forest"
+          >
+            {success}
+          </div>
+        )}
+
+        {/* Submit */}
+        <button
+          type="submit"
+          disabled={loading || !!success}
+          className="flex w-full items-center justify-center rounded-xl bg-forest px-4 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-ink focus:outline-none focus:ring-2 focus:ring-sage focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? 'Creating account...' : 'Create account'}
+        </button>
+      </form>
+
+      <div className="mt-7 border-t border-line pt-6 text-center">
+        <p className="text-sm text-muted">
+          Already have an account?{' '}
+          <Link
+            href="/auth/login"
+            className="font-semibold text-forest underline decoration-sage/50 underline-offset-4 hover:text-ink"
+          >
+            Sign in
+          </Link>
         </p>
-
       </div>
-    </main>
+    </AuthShell>
   )
 }

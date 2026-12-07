@@ -1,10 +1,10 @@
-
 'use client'
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { quickSignIn, signIn } from '@/lib/auth/client'
+import { signIn } from '@/lib/auth/client'
+import AuthShell from '../AuthShell'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -12,7 +12,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [loading2, setLoading2] = useState(false)
   const [error, setError] = useState('')
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -27,162 +26,88 @@ export default function LoginPage() {
       router.replace('/')
       router.refresh()
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to login. Please try again.'
-      )
+      setError(err instanceof Error ? err.message : 'Unable to login. Please try again.')
     } finally {
       setLoading(false)
     }
   }
 
-  async function handleSubmit2(e: React.MouseEvent<HTMLButtonElement>) {
-    e.preventDefault()
-
-    setLoading2(true)
-    setError('')
-
-    try {
-      await quickSignIn()
-
-      router.replace('/')
-      router.refresh()
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to quick login. Please try again.'
-      )
-    } finally {
-      setLoading2(false)
-    }
-  }
-
   return (
-    <main className="flex min-h-screen items-center justify-center bg-stone-50 px-4 py-12">
-      <div className="w-full max-w-md">
+    <AuthShell
+      eyebrow="Welcome back"
+      title="Good to have you back."
+      description="Sign in to check your pantry and get cooking."
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Email */}
+        <div>
+          <label htmlFor="email" className="mb-2 block text-sm font-semibold text-ink">
+            Email address
+          </label>
 
-        {/* Branding */}
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-green-700 text-2xl font-bold text-white shadow-lg shadow-green-700/20">
-            D
-          </div>
-
-          <h1 className="text-3xl font-bold tracking-tight text-stone-900">
-            Dapur
-          </h1>
-
-          <p className="mt-2 text-sm text-stone-500">
-            Your kitchen, smarter and simpler.
-          </p>
+          <input
+            id="email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
         </div>
 
-        {/* Login Card */}
-        <div className="rounded-2xl border border-stone-200 bg-white p-8 shadow-sm sm:p-10">
-
-          <div className="mb-7">
-            <h2 className="text-2xl font-semibold text-stone-900">
-              Welcome back
-            </h2>
-
-            <p className="mt-2 text-sm text-stone-500">
-              Sign in to manage your pantry and discover meals.
-            </p>
+        {/* Password */}
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <label htmlFor="password" className="block text-sm font-semibold text-ink">
+              Password
+            </label>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <input
+            id="password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Enter your password"
+            autoComplete="current-password"
+            required
+            className="w-full rounded-xl border border-line bg-cream/50 px-4 py-3.5 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-forest focus:bg-white focus:ring-4 focus:ring-sage-light"
+          />
+        </div>
 
-            {/* Email */}
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-2 block text-sm font-medium text-stone-700"
-              >
-                Email address
-              </label>
-
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                autoComplete="email"
-                required
-                className="w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/20"
-              />
-            </div>
-
-            {/* Password */}
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <label
-                  htmlFor="password"
-                  className="block text-sm font-medium text-stone-700"
-                >
-                  Password
-                </label>
-              </div>
-
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                required
-                className="w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/20"
-              />
-            </div>
-
-            {/* Error */}
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600"
-              >
-                {error}
-              </div>
-            )}
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex w-full items-center justify-center rounded-xl bg-green-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-green-800 focus:outline-none focus:ring-2 focus:ring-green-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loading ? 'Signing in...' : 'Sign in'}
-            </button>
-
-          </form>
-
-          {/* Quick Sign In */}
-          <button
-            type="submit"
-            disabled={loading2}
-            onClick={async (e) => {await handleSubmit2(e)}}
-            className="flex w-full mt-2 items-center justify-center rounded-xl bg-blue-200 px-4 py-3 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-60"
+        {/* Error */}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
           >
-            {loading2 ? 'Signing in...' : 'Quick Sign In'}
-          </button>
-
-          {/* Register Link */}
-          <div className="mt-7 border-t border-stone-100 pt-6 text-center">
-            <p className="text-sm text-stone-500">
-              Don't have an account?{' '}
-              <Link
-                href="/auth/register"
-                className="font-semibold text-green-700 hover:text-green-800"
-              >
-                Create account
-              </Link>
-            </p>
+            {error}
           </div>
-        </div>
+        )}
 
-        <p className="mt-6 text-center text-xs text-stone-400">
-          © {new Date().getFullYear()} Dapur. Made for your kitchen.
+        {/* Submit */}
+        <button
+          type="submit"
+          disabled={loading}
+          className="flex w-full items-center justify-center rounded-xl bg-forest px-4 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-ink focus:outline-none focus:ring-2 focus:ring-sage focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? 'Signing in...' : 'Sign in'}
+        </button>
+      </form>
+
+      <div className="mt-7 border-t border-line pt-6 text-center">
+        <p className="text-sm text-muted">
+          Don't have an account?{' '}
+          <Link
+            href="/auth/register"
+            className="font-semibold text-forest underline decoration-sage/50 underline-offset-4 hover:text-ink"
+          >
+            Create account
+          </Link>
         </p>
-
       </div>
-    </main>
+    </AuthShell>
   )
 }

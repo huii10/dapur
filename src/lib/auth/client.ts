@@ -1,19 +1,18 @@
-
 import { createClient } from '@/lib/supabase/client'
 import { redirect } from 'next/navigation'
 
 // ==========================================
 // REGISTER
 // ==========================================
-export async function signUp(
-  email: string,
-  password: string
-) {
+export async function signUp(email: string, password: string, name: string) {
   const supabase = createClient()
 
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
+    options: {
+      data: { name: name.trim() },
+    },
   })
 
   if (error) {
@@ -26,10 +25,7 @@ export async function signUp(
 // ==========================================
 // LOGIN
 // ==========================================
-export async function signIn(
-  email: string,
-  password: string
-) {
+export async function signIn(email: string, password: string) {
   const supabase = createClient()
 
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -51,7 +47,7 @@ export async function quickSignIn() {
   try {
     return await signIn('123@gmail.com', '123456')
   } catch {
-    return await signUp('123@gmail.com', '123456')
+    return await signUp('123@gmail.com', '123456', 'Demo cook')
   }
 }
 
@@ -106,10 +102,9 @@ export async function getSession() {
 export async function resetPassword(email: string) {
   const supabase = createClient()
 
-  const { data, error } =
-    await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    })
+  const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${window.location.origin}/reset-password`,
+  })
 
   if (error) {
     throw new Error(error.message)

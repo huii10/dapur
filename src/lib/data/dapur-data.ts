@@ -5,6 +5,7 @@ import { mapDapurData } from './mappers'
 import type { Preferences, PantryItem, ChefCard } from './types'
 
 export type DapurData = {
+  userName: string
   preferences: Preferences
   pantry: PantryItem[]
   chefCards: ChefCard[]
@@ -16,23 +17,14 @@ export async function getDapurData(): Promise<DapurData> {
 
   const supabase = await createClient()
 
-  const [
-    preferencesResult,
-    pantryResult,
-    chefCardsResult,
-    feedResult
-  ] = await Promise.all([
+  const [preferencesResult, pantryResult, chefCardsResult, feedResult] = await Promise.all([
     supabase.from('preferences').select('*').maybeSingle(),
 
     supabase.from('pantry_items').select('*'),
 
-    supabase.from('chef_cards').select('*')
-      .eq('user_id', user.id)
-      .eq('shared', false),
+    supabase.from('chef_cards').select('*').eq('user_id', user.id).eq('shared', false),
 
-    supabase.from('chef_cards').select('*')
-      .neq('user_id', user.id)
-      .eq('shared', true),
+    supabase.from('chef_cards').select('*').neq('user_id', user.id).eq('shared', true),
   ])
 
   if (preferencesResult.error) throw preferencesResult.error
@@ -40,10 +32,13 @@ export async function getDapurData(): Promise<DapurData> {
   if (chefCardsResult.error) throw chefCardsResult.error
   if (feedResult.error) throw feedResult.error
 
-  return mapDapurData({
-    preferences: preferencesResult.data,
-    pantry: pantryResult.data ?? [],
-    chefCards: chefCardsResult.data ?? [],
-    feedCards: feedResult.data ?? [],
-  })
+  return {
+    ...mapDapurData({
+      preferences: preferencesResult.data,
+      pantry: pantryResult.data ?? [],
+      chefCards: chefCardsResult.data ?? [],
+      feedCards: feedResult.data ?? [],
+    }),
+    userName: typeof user.user_metadata?.name === 'string' ? user.user_metadata.name.trim() : '',
+  }
 }

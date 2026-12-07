@@ -50,7 +50,6 @@ import { defaultStaples } from '@/lib/data/default'
 import { findMealSuggestions } from '@/lib/api/meal-suggestions'
 
 import { calculateMealConsumption, consumeMealIngredients, getMealAvailability } from './utils/meal-consumption'
-import { iconForPantry } from './utils/pantry-icon'
 
 import type {
   PantryItem,
@@ -60,6 +59,7 @@ import type {
 } from '@/lib/data/types'
 import { scanReceipt } from '@/lib/api/receipt-scanning'
 import { createChefCard, createPantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePreferences } from '@/lib/data/actions'
+import { ingredientImageForName } from './utils/pantry-icon'
 import { signOut } from '@/lib/auth/client'
 
 type View = 'My Kitchen' | 'Community Fridge' | 'Chef Passport' | 'Saved recipes'
@@ -75,6 +75,8 @@ export default function DapurMate({
 }: {
   initialData: DapurData
 }) {
+  const displayName = initialData.userName || 'Home cook'
+  const displayInitial = displayName.charAt(0).toUpperCase()
   const fileRef = useRef<HTMLInputElement>(null)
   const generationRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -325,6 +327,7 @@ export default function DapurMate({
       }, 950)
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Try a different combination.')
+      setIsGenerating(false)
     }
   }
 
@@ -347,14 +350,15 @@ export default function DapurMate({
 
     setIsAddingPantry(true)
     try {
+      const cleanName = addName.trim()
       const newItem = await createPantryItem(
         {
-          name: addName.trim(),
+          name: cleanName,
           localName: 'Added by you',
           grams: addGrams,
           days: addDays,
           category: addCategory,
-          icon: iconForPantry(addCategory),
+          icon: ingredientImageForName(cleanName),
         },
       )
       setPantry((prev) => [
@@ -366,7 +370,13 @@ export default function DapurMate({
       setModal(null)
       setCategory('All items')
       setSearch('')
-      setToast('A little more possibility in your fridge.')
+      setToast('Ingredient added to your fridge.')
+    } catch (error) {
+      setToast(
+        error instanceof Error
+          ? error.message
+          : 'Could not add this ingredient. Please try again.',
+      )
     } finally {
       setIsAddingPantry(false)
     }
@@ -566,11 +576,11 @@ export default function DapurMate({
             className="flex w-full items-center gap-3 px-1"
           >
             <span className="grid size-9 place-items-center rounded-full bg-[#efdfc7] font-display text-sm font-bold text-[#91734f]">
-              A
+              {displayInitial}
             </span>
             <span className="text-left">
-              <strong className="block text-[11px] font-semibold">Aina’s kitchen</strong>
-              <span className="text-[9px] text-muted">Home cook, big heart</span>
+              <strong className="block text-[11px] font-semibold">{displayName}’s kitchen</strong>
+              <span className="text-[9px] text-muted">Your DapurMate profile</span>
             </span>
             <ChevronDown size={13} className="ml-auto text-muted" />
           </button>
@@ -607,10 +617,10 @@ export default function DapurMate({
             </button>
             <button
               onClick={() => setModal('profile')}
-              aria-label="Your demo profile"
+              aria-label={`${displayName}’s profile`}
               className="hidden size-8 place-items-center rounded-full bg-[#efdfc7] text-xs font-semibold text-[#91734f] sm:grid"
             >
-              A
+              {displayInitial}
             </button>
           </div>
         </header>
@@ -1542,7 +1552,7 @@ export default function DapurMate({
             <Plus className="mb-5 text-sage" size={28} />
             <h2 className="font-display text-2xl font-bold tracking-tight">Something fresh?</h2>
             <p className="mb-6 mt-2 text-xs text-muted">
-              Add a little more possibility to your fridge.
+              Add a little more possibility to your fridge. We’ll use a matching picture when one is available.
             </p>
             <label className="mb-4 block text-xs font-medium">
               Ingredient name
@@ -1595,7 +1605,7 @@ export default function DapurMate({
               </select>
             </label>
             <button disabled={isAddingPantry} type="submit" className={`${primaryButton} w-full`}>
-              {isAddingPantry ? "Adding..." : "Add to my fridge"}
+              {isAddingPantry ? 'Adding…' : 'Add to my fridge'}
               {!isAddingPantry && <Plus size={15} />}
             </button>
           </form>
@@ -1712,17 +1722,17 @@ export default function DapurMate({
             setModal(null)
             setResetConfirm(false)
           }}
-          title="Your local demo kitchen"
+          title={`${displayName}’s DapurMate profile`}
         >
           <div className="p-8">
             <span className="mb-5 grid size-16 place-items-center rounded-full bg-[#eddec5] font-display text-2xl text-[#9b805b]">
-              A
+              {displayInitial}
             </span>
-            <h2 className="font-display text-2xl font-bold">Aina’s little kitchen</h2>
+            <h2 className="font-display text-2xl font-bold">{displayName}’s little kitchen</h2>
             <p className="mb-6 mt-3 text-xs leading-6 text-muted">
-              You’re exploring a frontend demo. There’s no account or sign-in, and nothing is sent
-              to a server. Your pantry, preferences, saved recipes, and Chef Cards are kept in this
-              browser when storage is available.
+              Your name is saved with your account and will be here when you sign in again. Your
+              kitchen details are loaded from your account data, while saved recipes stay in this
+              browser.
             </p>
             <button
               onClick={() => {

@@ -10,6 +10,25 @@ import type {
   ChefCard,
 } from './types'
 import { mapChefCard, mapPantryItem } from './mappers'
+import { z } from 'zod'
+
+const createPantryItemSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  localName: z.string().trim().min(1).max(60),
+  grams: z.number().int().min(1).max(10_000),
+  days: z.number().int().min(0).max(365),
+  category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+  icon: z.enum([
+    'tomato.webp',
+    'tofu.webp',
+    'mushroom.webp',
+    'kangkung.webp',
+    'eggs.webp',
+    'chicken.webp',
+    'carrot.webp',
+    'cabbage.webp',
+  ]).nullable(),
+})
 
 async function getSupabase() {
   await requireUser()
@@ -36,6 +55,9 @@ export async function resetDemoData() {
 
 // Create a pantry item
 export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
+  const parsed = createPantryItemSchema.safeParse(data)
+  if (!parsed.success) throw new Error('Please check the ingredient details and image.')
+
   const supabase = await getSupabase()
 
   const { data: userData, error: userError } = await supabase.auth.getUser()
@@ -46,12 +68,12 @@ export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
     .from('pantry_items')
     .insert({
       user_id: userData.user.id,
-      name: data.name,
-      local_name: data.localName,
-      grams: data.grams,
-      days: data.days,
-      category: data.category,
-      icon: data.icon,
+      name: parsed.data.name,
+      local_name: parsed.data.localName,
+      grams: parsed.data.grams,
+      days: parsed.data.days,
+      category: parsed.data.category,
+      icon: parsed.data.icon,
     })
     .select('*')
     .single()
@@ -143,7 +165,6 @@ export async function stockReceiptItems(
   return (data ?? []).map(mapPantryItem)
 }
 
-
 // ─── Preferences ─────────────────────────
 
 function toPreferenceUpdate(data: Partial<Omit<Preferences, 'id'>>) {
@@ -190,7 +211,6 @@ export async function updatePreferences(
 
   return data as Preferences
 }
-
 
 // ─── Chef Cards ──────────────────────────
 

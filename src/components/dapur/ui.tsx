@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X, CookingPot, ShoppingBasket, Package, Milk, Beef } from 'lucide-react'
 import Image from 'next/image'
+import { ingredientImageForName } from './utils/pantry-icon'
 
 export function Food({
   icon,
@@ -26,6 +27,19 @@ export function Food({
           draggable={false}
         />
       )
+    if (icon.startsWith('data:image/webp;base64,'))
+      return (
+        <Image
+          src={icon}
+          width={160}
+          height={160}
+          alt={name}
+          loading="eager"
+          unoptimized
+          className={`object-contain ${className}`}
+          draggable={false}
+        />
+      )
     if (icon.startsWith('emoji:'))
       return (
         <span
@@ -38,9 +52,34 @@ export function Food({
       )
   }
 
+  const imageByName = ingredientImageForName(name)
+  const bundledIcons = new Set([
+    'tomato',
+    'tofu',
+    'mushroom',
+    'kangkung',
+    'eggs',
+    'chicken',
+    'carrot',
+    'cabbage',
+  ])
+  const image = imageByName ?? (icon && bundledIcons.has(icon) ? `/ingredients/${icon}.webp` : null)
+
+  if (!image) {
+    return (
+      <span
+        role="img"
+        aria-label={`${name} image not available yet`}
+        className={`flex items-center justify-center text-muted/50 ${className}`}
+      >
+        <Package size={32} strokeWidth={1.4} />
+      </span>
+    )
+  }
+
   return (
     <Image
-      src={`/ingredients/${icon ?? 'default.png'}`}
+      src={image.startsWith('/') ? image : `/ingredients/${image}`}
       width={160}
       height={160}
       alt={name}
