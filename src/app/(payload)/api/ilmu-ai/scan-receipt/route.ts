@@ -2,7 +2,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   extractReceiptText,
-  extractReceiptIngredients,
 } from '@/lib/agent'
 import {
   debugLog,
@@ -99,55 +98,18 @@ export async function POST(request: NextRequest) {
       fileSize: file.size,
     })
 
-    const text = await extractReceiptText(file)
+    const text = (await extractReceiptText(file)).slice(0, 12000)
 
     debugTime(requestId, 'OCR_COMPLETED', ocrStart)
     debugLog(requestId, 'OCR_OUTPUT', { characterCount: text.length })
 
-    // Ingredient extraction
-    const ingredientStart = performance.now()
-
-    const extractedItems = await extractReceiptIngredients(text)
-    const items = await Promise.all(extractedItems.map(async (item) => {
-      const { data: ingredient, error } = await supabase.rpc('resolve_ingredient', {
-        p_canonical_name: item.name,
-        p_local_name: item.localName || null,
-        p_scientific_name: item.scientificName,
-        p_product_identity: item.ingredientKind === 'packaged_product'
-          ? item.productIdentity ?? item.name
-          : null,
-        p_kind: item.ingredientKind,
-        p_category: item.category,
-        p_aliases: item.aliases,
-      })
-      if (error || !ingredient) throw error ?? new Error('Ingredient matching failed')
-      return {
-        ...item,
-        id: randomUUID(),
-        ingredientId: ingredient.id,
-        name: ingredient.canonical_name,
-        localName: ingredient.local_name ?? item.localName,
-        scientificName: ingredient.scientific_name,
-        icon: null,
-      }
-    }))
-
-    debugTime(
-      requestId,
-      'INGREDIENT_EXTRACTION_COMPLETED',
-      ingredientStart,
-    )
-
-    debugLog(requestId, 'INGREDIENT_EXTRACTION_OUTPUT', { itemCount: items.length })
-
     // Final response
     const responseBody = {
       text,
-      items,
       requestId,
     }
 
-    debugLog(requestId, 'FINAL_RESPONSE', { requestId, itemCount: items.length })
+    debugLog(requestId, 'FINAL_RESPONSE', { requestId, characterCount: text.length })
     debugTime(requestId, 'TOTAL_REQUEST_TIME', start)
 
     return NextResponse.json(responseBody)

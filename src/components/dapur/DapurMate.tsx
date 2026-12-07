@@ -58,7 +58,7 @@ import type {
   Preferences,
   ReceiptIngredient,
 } from '@/lib/data/types'
-import { scanReceipt } from '@/lib/api/receipt-scanning'
+import { matchReceiptText, scanReceipt } from '@/lib/api/receipt-scanning'
 import { createChefCard, createPantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePreferences } from '@/lib/data/actions'
 import { ingredientImageForName } from './utils/pantry-icon'
 import { signOut } from '@/lib/auth/client'
@@ -121,6 +121,7 @@ export default function DapurMate({
 
   const [isAddingPantry, setIsAddingPantry] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
+  const [isMatchingReceipt, setIsMatchingReceipt] = useState(false)
   const [isStocking, setIsStocking] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
   // const [isUpdatingPreferences, setIsUpdatingPreferences] = useState(false)
@@ -432,7 +433,7 @@ export default function DapurMate({
     setModal('receipt')
   }
 
-  // Send receipt to be parsed by AI
+  // Extract receipt text only; grocery matching happens after the user requests it.
   async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
     if (isScanning) return
 
@@ -450,14 +451,16 @@ export default function DapurMate({
     }
 
     setReceiptPreview(URL.createObjectURL(file))
+    setReceiptText('')
+    setReceiptItems([])
+    setReceiptChosen([])
 
     setIsScanning(true)
     try {
       const data = await scanReceipt(file)
 
       setReceiptText(data.text)
-      setReceiptItems(data.items)
-      setReceiptChosen(data.items.map((item) => item.id))
+      if (!data.text.trim()) setToast('No readable receipt text found. Try a clearer photo.')
 
     } catch (error) {
       setToast(
@@ -470,14 +473,30 @@ export default function DapurMate({
   }
 
   // View items obtained from receipt parse
-  function reviewReceiptItems() {
-    if (!receiptItems.length) {
-      setToast('No grocery items found in receipt.')
+  async function reviewReceiptItems() {
+    if (isMatchingReceipt) return
+    if (!receiptText.trim()) {
+      setToast('Upload a receipt or enter its text first.')
       return
     }
 
-    setReceiptChosen(receiptItems.map(item => item.id))
-    setReceiptStage('review')
+    setIsMatchingReceipt(true)
+    try {
+      const items = await matchReceiptText(receiptText)
+      if (!items.length) {
+        setReceiptItems([])
+        setReceiptChosen([])
+        setToast('No grocery items found in that receipt text.')
+        return
+      }
+      setReceiptItems(items)
+      setReceiptChosen(items.map((item) => item.id))
+      setReceiptStage('review')
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Failed to match receipt groceries.')
+    } finally {
+      setIsMatchingReceipt(false)
+    }
   }
 
   // Stock up receipt items
@@ -766,7 +785,15 @@ export default function DapurMate({
                     ))}
                   </div>
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                    {displayedItems.map((item) => (
+                    {displayedItems.map((item) => {
+                      const isSelected = selected.includes(item.id)
+                      const isUrgent = item.days <= 2
+                      const CategoryMark = item.category === 'Vegetables'
+                        ? Sprout
+                        : item.category === 'Protein'
+                          ? CookingPot
+                          : Sparkles
+                      return (
                       <button
                         key={item.id}
                         draggable
@@ -775,37 +802,39 @@ export default function DapurMate({
                           e.dataTransfer.effectAllowed = 'copy'
                         }}
                         onClick={() => selectItem(item.id)}
-                        aria-pressed={selected.includes(item.id)}
-                        className={`group relative flex min-h-[220px] flex-col items-center overflow-hidden rounded-2xl border bg-white px-3 pb-4 pt-8 text-center transition-all hover:-translate-y-1 hover:shadow-md ${item.days <= 2 ? 'urgent-card' : ''} ${selected.includes(item.id) ? 'border-[#80916b] ring-1 ring-[#80916b]/20' : 'border-[#e7e9de]'}`}
+                        aria-pressed={isSelected}
+                        className={`group relative flex min-h-[172px] flex-col items-stretch overflow-hidden rounded-2xl border bg-gradient-to-br from-white via-white to-[#f7f8f1] p-4 text-left shadow-[0_2px_10px_rgba(44,62,36,0.04)] transition-all hover:-translate-y-0.5 hover:border-[#c7d2b9] hover:shadow-[0_10px_24px_rgba(44,62,36,0.09)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40 ${isUrgent ? 'urgent-card' : ''} ${isSelected ? 'border-[#80916b] ring-2 ring-[#80916b]/20' : 'border-[#e7e9de]'}`}
                       >
-                        <span
-                          className={`absolute left-3 top-3 rounded-md px-2 py-1 text-[9px] font-medium ${item.days <= 1 ? 'bg-[#f9e8dd] text-[#c58b69]' : item.days <= 2 ? 'bg-[#f8f0df] text-[#b49a68]' : 'bg-[#f1f4e9] text-[#95a17c]'}`}
-                        >
-                          {item.days <= 0
-                            ? 'Use today'
-                            : `${item.days} ${item.days === 1 ? 'day' : 'days'} left`}
-                        </span>
-                        <span
-                          className={`absolute right-3 top-3 grid size-5 place-items-center rounded-full border ${selected.includes(item.id) ? 'border-forest bg-forest text-white' : 'border-[#e0e5d6] bg-white text-transparent group-hover:text-sage'}`}
-                        >
-                          {selected.includes(item.id) ? (
-                            <Check size={12} strokeWidth={2.5} />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[9px] font-semibold ${item.category === 'Vegetables' ? 'bg-[#edf3e5] text-[#72845d]' : item.category === 'Protein' ? 'bg-[#f7eee5] text-[#a27d5c]' : 'bg-[#f0eef8] text-[#81779e]'}`}>
+                            <CategoryMark size={11} strokeWidth={1.8} />
+                            {item.category}
+                          </span>
+                          <span className={`grid size-7 shrink-0 place-items-center rounded-full transition-colors ${isSelected ? 'bg-forest text-white' : 'bg-white text-[#a0aa92] ring-1 ring-[#e4e8dd] group-hover:text-forest'}`}>
+                            {isSelected ? <Check size={14} strokeWidth={2.5} /> : <Plus size={14} />}
+                          </span>
+                        </div>
+                        <div className="mt-4 min-w-0">
+                          <h3 className="truncate font-display text-[15px] font-bold leading-tight tracking-[-.3px] text-[#30392d]">{item.name}</h3>
+                          {item.localName && item.localName.toLowerCase() !== item.name.toLowerCase() ? (
+                            <p className="mt-1 truncate text-[10px] text-[#929986]">{item.localName}</p>
                           ) : (
-                            <Plus size={12} />
+                            <p className="mt-1 text-[10px] text-transparent" aria-hidden="true">&nbsp;</p>
                           )}
-                        </span>
-                        <Food
-                          icon={item.icon}
-                          name={item.name}
-                          className="h-[126px] w-[140px] max-w-full transition-transform group-hover:scale-110"
-                        />
-                        <h3 className="text-sm font-semibold tracking-[-.2px]">{item.name}</h3>
-                        <p className="mt-1 text-[10px] text-[#939986]">{item.localName}</p>
-                        <span className="mt-2 text-xs font-medium text-[#8f9880]">
-                          {item.grams}g
-                        </span>
+                        </div>
+                        <div className="mt-auto flex items-end justify-between gap-2 border-t border-[#e9ece3] pt-3">
+                          <div>
+                            <p className="text-[8px] font-medium uppercase tracking-[.12em] text-[#a2a895]">In your fridge</p>
+                            <p className="mt-0.5 text-sm font-bold tabular-nums text-[#56634a]">{item.grams}<span className="ml-0.5 text-[10px] font-medium text-[#929986]">g</span></p>
+                          </div>
+                          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${isUrgent ? 'bg-[#fbefe4] text-[#ad7956]' : 'bg-[#f1f4ea] text-[#81906b]'}`}>
+                            <Clock3 size={10} />
+                            {item.days <= 0 ? 'Use today' : `${item.days}d left`}
+                          </span>
+                        </div>
                       </button>
-                    ))}
+                      )
+                    })}
                   </div>
                   {!displayedItems.length && (
                     <div className="grid min-h-52 place-items-center rounded-xl border border-dashed border-line p-6 text-center">
@@ -913,9 +942,12 @@ export default function DapurMate({
                           initial={{ y: -30, opacity: 0, scale: 0.6 }}
                           animate={{ y: 0, opacity: 1, scale: 1 }}
                           key={i.id}
-                          className={`absolute ${['-left-1 -top-3 -rotate-12', 'left-14 top-0 rotate-12', 'left-5 -top-8 rotate-6', 'left-24 -top-6 -rotate-12'][index]}`}
+                          className="max-w-full"
                         >
-                          <Food icon={i.icon} name={i.name} className="size-[76px]" />
+                          <span className={`block max-w-[92px] truncate rounded-full border px-2 py-1 font-display text-[9px] font-bold uppercase tracking-[.06em] text-[#354334] shadow-[0_2px_5px_rgba(0,0,0,0.18)] ${['border-[#f5e5b7] bg-[#f5e5b7]', 'border-[#dbe7c4] bg-[#dbe7c4]', 'border-[#f2d9c3] bg-[#f2d9c3]', 'border-[#d9e6e5] bg-[#d9e6e5]'][index]}`}
+                          >
+                            {i.name}
+                          </span>
                         </motion.span>
                       ))}
                     </WokArt>
@@ -937,6 +969,13 @@ export default function DapurMate({
                         </span>
                       )}
                     </div>
+                    {picked.length > 0 && (
+                      <p aria-live="polite" className="mt-1 text-[9px] font-medium text-[#7e8d68]">
+                        {picked.length === 1
+                          ? `${picked[0].name} is in the wok!`
+                          : `${picked.length} ingredients are in the mix!`}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between px-5 py-3">
                     <span className="text-[9px] text-muted">
@@ -1396,7 +1435,7 @@ export default function DapurMate({
                 ? 'Your matched groceries are stocked. Now let’s give them a delicious next chapter.'
                 : receiptStage === 'review'
                   ? 'Review the sample items before adding them. Weights and shelf life are estimates.'
-                  : 'Preview a receipt photo, then paste its grocery lines or choose a Malaysian store sample. Predefined rules recognise supported food abbreviations and ignore common non-food items.'}
+                  : 'Upload a receipt photo to extract its text. Review the lines, then ask the grocery matcher to build your pantry list.'}
             </p>
             {receiptStage === 'start' ? (
               <>
@@ -1411,16 +1450,16 @@ export default function DapurMate({
                   <div className="mb-4 rounded-xl border border-line bg-white p-4">
                     <Image
                       src={receiptPreview}
-                      alt="Your uploaded receipt preview, processed only in your browser"
+                      alt="Receipt photo preview"
                       width={400}
                       height={250}
                       className="mx-auto max-h-48 w-auto object-contain"
                     />
                     <p className="mt-3 text-center text-[10px] text-muted">
-                      Preview only. Your image is not uploaded or read by AI.
+                      The photo is used to extract text. Grocery matching waits until you press the button below.
                     </p>
                     <button
-                      disabled={isScanning}
+                      disabled={isScanning || isMatchingReceipt}
                       onClick={() => fileRef.current?.click()}
                       className="mt-2 w-full text-center text-[10px] text-sage"
                     >
@@ -1429,7 +1468,7 @@ export default function DapurMate({
                   </div>
                 ) : (
                   <button
-                    disabled={isScanning}
+                    disabled={isScanning || isMatchingReceipt}
                     onClick={() => fileRef.current?.click()}
                     className="mb-4 flex w-full flex-col items-center gap-3 rounded-xl border border-dashed border-[#cbd5bc] bg-[#f4f6ed] p-8 text-sage"
                   >
@@ -1466,17 +1505,17 @@ export default function DapurMate({
                   Receipt lines
                   <textarea
                     value={receiptText}
-                    onChange={(event) => setReceiptText(event.target.value.slice(0, 3000))}
+                    onChange={(event) => setReceiptText(event.target.value.slice(0, 12000))}
                     rows={7}
                     className={`${fieldClass} mt-2 resize-y font-mono !text-[10px] !leading-5`}
                     placeholder="Paste grocery lines here..."
                   />
                 </label>
-                <button disabled={isScanning} onClick={reviewReceiptItems} className={`${primaryButton} w-full`}>
-                  {isScanning ? (
+                <button disabled={isScanning || isMatchingReceipt || !receiptText.trim()} onClick={reviewReceiptItems} className={`${primaryButton} w-full`}>
+                  {isScanning || isMatchingReceipt ? (
                     <>
                       <Loader2 size={16} className="animate-spin" />
-                      Scanning receipt...
+                      {isScanning ? 'Extracting receipt text...' : 'Matching groceries...'}
                     </>
                   ) : (
                     <>
@@ -1487,8 +1526,7 @@ export default function DapurMate({
                   )}
                 </button>
                 <p className="mt-3 text-center text-[8px] leading-4 text-muted">
-                  Supports common Malay/English names, weights in g/kg/ml/L, non-food filtering, and
-                  shelf-life estimates. This is deterministic text matching, not OCR.
+                  First, OCR extracts the printed text. This button then sends that text to the chat agent to identify groceries and prepare your pantry list.
                 </p>
               </>
             ) : receiptStage === 'review' ? (
