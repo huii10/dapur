@@ -9,49 +9,45 @@ export function Food({
   name,
   className = '',
 }: {
-  icon: string
+  icon: string | null
   name: string
   className?: string
 }) {
-  const known = ['cabbage', 'tofu', 'kangkung', 'eggs', 'chicken', 'tomato', 'carrot', 'mushroom']
-  if (known.includes(icon))
-    return (
-      <Image
-        src={`/ingredients/${icon}.webp`}
-        width={160}
-        height={160}
-        alt={name}
-        loading="eager"
-        className={`object-contain mix-blend-multiply ${className}`}
-        draggable={false}
-      />
-    )
-  if (icon.startsWith('emoji:'))
-    return (
-      <span
-        role="img"
-        aria-label={name}
-        className={`flex items-center justify-center text-[3rem] ${className}`}
-      >
-        {icon.slice(6)}
-      </span>
-    )
-  const fallbacks: Record<string, ReactNode> = {
-    veg_basket: <ShoppingBasket size={42} />,
-    meat_pack: <Beef size={42} />,
-    seafood: (
-      <span className="text-[2.75rem]" role="img" aria-label="Seafood">
-        🐟
-      </span>
-    ),
-    dairy: <Milk size={42} />,
-    sauce_bottle: <Milk size={42} />,
-    pantry_box: <Package size={42} />,
+  if (icon) {
+    if (icon.startsWith('https://') || icon.startsWith('http://'))
+      return (
+        <Image
+          src={icon}
+          width={160}
+          height={160}
+          alt={name}
+          loading="eager"
+          className={`object-contain mix-blend-multiply ${className}`}
+          draggable={false}
+        />
+      )
+    if (icon.startsWith('emoji:'))
+      return (
+        <span
+          role="img"
+          aria-label={name}
+          className={`flex items-center justify-center text-[3rem] ${className}`}
+        >
+          {icon.slice(6)}
+        </span>
+      )
   }
+
   return (
-    <span className={`flex items-center justify-center text-sage ${className}`}>
-      {fallbacks[icon] ?? <CookingPot size={42} />}
-    </span>
+    <Image
+      src={`/ingredients/${icon ?? 'default.png'}`}
+      width={160}
+      height={160}
+      alt={name}
+      loading="eager"
+      className={`object-contain mix-blend-multiply ${className}`}
+      draggable={false}
+    />
   )
 }
 

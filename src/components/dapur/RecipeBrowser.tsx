@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react'
 import { Dialog, Food } from './ui'
-import { getMealAvailability, type Meal, type PantryItem } from './demo-data'
+import { getMealAvailability } from './utils/meal-consumption'
+import type { Meal, PantryItem } from '@/lib/data/types'
 
 // ─── Swipe tutorial ────────────────────────────────────────────────────────────
 
