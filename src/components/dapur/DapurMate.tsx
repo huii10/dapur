@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChangeEvent, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -20,6 +20,7 @@ import {
   Heart,
   Leaf,
   Lightbulb,
+  Loader2,
   Minus,
   Pause,
   Play,
@@ -41,42 +42,55 @@ import {
 } from 'lucide-react'
 import { Dialog, Food, WokArt } from './ui'
 import RecipeBrowser from './RecipeBrowser'
-import {
-  communitySamples,
-  consumeMealIngredients,
-  defaultPreferences,
-  findMealSuggestions,
-  getMealAvailability,
-  iconForCustomItem,
-  initialPantry,
-  normalizeServings,
-  parseReceiptText,
-  receiptSamples,
-  sampleReceiptItems,
-  starterStaples,
-  type ChefCard,
-  type Meal,
-  type PantryItem,
-  type Preferences,
-} from './demo-data'
 import { playKitchenSound } from './audio'
+
+import { type DapurData } from '@/lib/data/dapur-data'
+import { deleteLocalData, loadLocalData, saveLocalData } from '@/lib/data/local-data'
+import { defaultStaples } from '@/lib/data/default'
+import { findMealSuggestions } from '@/lib/api/meal-suggestions'
+
+import { calculateMealConsumption, consumeMealIngredients, getMealAvailability } from './utils/meal-consumption'
+import { iconForPantry } from './utils/pantry-icon'
+
+import type {
+  PantryItem,
+  Meal,
+  ChefCard,
+  Preferences,
+} from '@/lib/data/types'
+import { scanReceipt } from '@/lib/api/receipt-scanning'
+import { createChefCard, createPantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePreferences } from '@/lib/data/actions'
+import { signOut } from '@/lib/auth/client'
+
+type View = 'My Kitchen' | 'Community Fridge' | 'Chef Passport' | 'Saved recipes'
+type ModalType = 'receipt' | 'add' | 'help' | 'notifications' | 'profile' | null
 
 const primaryButton =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-5 py-3 text-xs font-semibold text-white transition hover:bg-forest/90 disabled:cursor-not-allowed disabled:opacity-40'
 const fieldClass =
   'w-full rounded-xl border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-forest'
-const STORAGE_KEY = 'dapurmate-frontend-v1'
-type View = 'My Kitchen' | 'Community Fridge' | 'Chef Passport' | 'Saved recipes'
-type ModalType = 'receipt' | 'add' | 'help' | 'notifications' | 'profile' | null
 
-export default function DapurMate() {
-  const [view, setView] = useState<View>('My Kitchen')
-  const [pantry, setPantry] = useState<PantryItem[]>(initialPantry)
-  const [selected, setSelected] = useState<string[]>(['kangkung', 'tofu', 'cabbage'])
-  const [preferences, setPreferences] = useState<Preferences>(defaultPreferences)
+export default function DapurMate({
+  initialData,
+}: {
+  initialData: DapurData
+}) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const generationRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Database Data
+  const [preferences, setPreferences] = useState(initialData.preferences)
+  const [pantry, setPantry] = useState(initialData.pantry)
+  const [cards, setCards] = useState(initialData.chefCards)
+  const [feedCards, setFeedCards] = useState(initialData.feedCards)
+
+  // Local Data
   const [staples, setStaples] = useState(['Garlic', 'Kicap manis', 'Cooking oil'])
-  const [cards, setCards] = useState<ChefCard[]>([])
+  const [selected, setSelected] = useState<string[]>([])
   const [saved, setSaved] = useState<Meal[]>([])
+
+  // View State Data
+  const [view, setView] = useState<View>('My Kitchen')
   const [ready, setReady] = useState(false)
   const [category, setCategory] = useState('All items')
   const [search, setSearch] = useState('')
@@ -85,28 +99,38 @@ export default function DapurMate() {
   const [sound, setSound] = useState(false)
   const [toast, setToast] = useState('')
   const [dragOver, setDragOver] = useState(false)
-  const [generating, setGenerating] = useState(false)
   const [meals, setMeals] = useState<Meal[] | null>(null)
   const [recipeIndex, setRecipeIndex] = useState<number | null>(null)
   const [cooking, setCooking] = useState<Meal | null>(null)
   const [finished, setFinished] = useState<Meal | null>(null)
   const [receiptStage, setReceiptStage] = useState<'start' | 'review' | 'done'>('start')
   const [receiptPreview, setReceiptPreview] = useState('')
-  const [receiptText, setReceiptText] = useState<string>(receiptSamples['Jaya Grocer'])
-  const [receiptItems, setReceiptItems] = useState<PantryItem[]>(sampleReceiptItems)
-  const [receiptChosen, setReceiptChosen] = useState(sampleReceiptItems.map((i) => i.id))
+  const [receiptText, setReceiptText] = useState<string>('')
+  const [receiptItems, setReceiptItems] = useState<PantryItem[]>([])
+  const [receiptChosen, setReceiptChosen] = useState<String[]>([])
   const [communityFilter, setCommunityFilter] = useState('All remixes')
   const [addName, setAddName] = useState('')
   const [addGrams, setAddGrams] = useState(250)
   const [addDays, setAddDays] = useState(5)
   const [addCategory, setAddCategory] = useState<PantryItem['category']>('Vegetables')
   const [resetConfirm, setResetConfirm] = useState(false)
-  const fileRef = useRef<HTMLInputElement>(null)
-  const generationRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const picked = pantry.filter((i) => selected.includes(i.id) && i.grams > 0)
-  const urgent = pantry.filter((i) => i.days <= 2 && i.grams > 0)
+
+  const [isAddingPantry, setIsAddingPantry] = useState(false)
+  const [isScanning, setIsScanning] = useState(false)
+  const [isStocking, setIsStocking] = useState(false)
+  const [isGenerating, setIsGenerating] = useState(false)
+  // const [isUpdatingPreferences, setIsUpdatingPreferences] = useState(false)
+  const [isUpdatingCard, setIsUpdatingCard] = useState(false)
+  const [isResetting, setIsResetting] = useState(false)
+  const [isExporting, setIsExporting] = useState(false)
+  const [isSigningOut, setIsSigningOut] = useState(false)
+
+  // Others
   const totalRescued = cards.reduce((sum, c) => sum + c.meal.rescued, 0)
   const totalSavings = cards.reduce((sum, c) => sum + c.meal.savings, 0)
+
+  const picked = pantry.filter((i) => selected.includes(i.id) && i.grams > 0)
+  const urgent = pantry.filter((i) => i.days <= 2 && i.grams > 0)
   const displayedItems = pantry
     .filter(
       (i) =>
@@ -117,72 +141,45 @@ export default function DapurMate() {
         `${i.name} ${i.localName}`.toLowerCase().includes(search.toLowerCase()),
     )
     .sort((a, b) => a.days - b.days)
-  const feed = [...cards.filter((c) => c.shared), ...communitySamples]
-  const filteredFeed = feed.filter(
+
+  const filteredFeed = feedCards.filter(
     (c) =>
       communityFilter === 'All remixes' ||
       c.meal.uses.some((i) => i.icon === communityFilter.toLowerCase()),
   )
 
+  // Load Local Data
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (raw) {
-        const value = JSON.parse(raw)
-        if (
-          value.version === 1 &&
-          Array.isArray(value.pantry) &&
-          value.pantry.every(
-            (i: PantryItem) =>
-              typeof i.id === 'string' &&
-              typeof i.name === 'string' &&
-              typeof i.grams === 'number' &&
-              typeof i.days === 'number',
-          )
-        ) {
-          setPantry(value.pantry)
-          setSelected(Array.isArray(value.selected) ? value.selected : [])
-          setPreferences({
-            ...defaultPreferences,
-            ...(value.preferences?.equipment ? value.preferences : {}),
-            servings: normalizeServings(value.preferences?.servings),
-          })
-          setStaples(Array.isArray(value.staples) ? value.staples : [])
-          setCards(
-            Array.isArray(value.cards)
-              ? value.cards.filter((c: ChefCard) => c.meal?.uses && c.meal?.steps)
-              : [],
-          )
-          setSaved(
-            Array.isArray(value.saved) ? value.saved.filter((m: Meal) => m.uses && m.steps) : [],
-          )
-        }
-      }
+      const localData = loadLocalData()
+      setSelected(localData.selected)
+      setStaples(localData.staples)
+      setSaved(localData.saved.filter((m: Meal) => m.uses && m.steps))
     } catch {
       setToast('Browser storage is unavailable. You can still try the demo.')
     }
+
     setReady(true)
     return () => {
       if (generationRef.current) clearTimeout(generationRef.current)
     }
   }, [])
+
+  // Save Local Data
   useEffect(() => {
     if (!ready) return
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ version: 1, pantry, selected, preferences, staples, cards, saved }),
-      )
+      saveLocalData({
+        selected,
+        staples,
+        saved,
+      });
     } catch {
       /* The demo remains usable without storage. */
     }
   }, [ready, pantry, selected, preferences, staples, cards, saved])
-  useEffect(() => {
-    if (toast) {
-      const id = setTimeout(() => setToast(''), 4500)
-      return () => clearTimeout(id)
-    }
-  }, [toast])
+
+  // Clean up previous preview URL to prevent memory leaks
   useEffect(
     () => () => {
       if (receiptPreview) URL.revokeObjectURL(receiptPreview)
@@ -190,117 +187,192 @@ export default function DapurMate() {
     [receiptPreview],
   )
 
+  // Handle Toast
+  useEffect(() => {
+    if (toast) {
+      const id = setTimeout(() => setToast(''), 4500)
+      return () => clearTimeout(id)
+    }
+  }, [toast])
+
+  // Periodic feed refreshing
+  const refreshFeed = useCallback(async () => {
+    try {
+      const feed = await getChefCardsFeed()
+      setFeedCards(feed)
+    } catch (error) {
+      console.error('Failed to refresh chef feed:', error)
+    }
+  }, [])
+
+  useEffect(() => {
+    const interval = setInterval(refreshFeed, 30_000)
+    return () => clearInterval(interval)
+  }, [refreshFeed])
+
+  // Reset Demo using initial seed data
+  async function resetDemo() {
+    if (isResetting) return
+
+    setIsResetting(true)
+    try {
+      deleteLocalData()
+      await resetDemoData()
+      // await signOut()
+
+    } finally {
+      setIsResetting(false)
+
+      setTimeout(() => {
+        window.location.reload();
+      }, 500);
+    }
+  }
+
+  // Handle Selecting Pantry Item
   function selectItem(id: string, force = false) {
     setSelected((prev) =>
       prev.includes(id) ? (force ? prev : prev.filter((i) => i !== id)) : [...prev, id],
     )
     if (sound && !selected.includes(id)) playKitchenSound('sizzle')
   }
-  function generate() {
+
+  // Handle Meal Bookmark
+  function bookmarkAMeal(meal: Meal) {
+    const exists = saved.some((i) => i.id === meal.id)
+    setSaved((prev) => (exists ? prev.filter((i) => i.id !== meal.id) : [...prev, meal]))
+    setToast(exists ? 'Removed from your saved recipes.' : 'Saved for another hungry evening.')
+  }
+
+  async function handlePreferenceUpdate(
+    updates: Partial<Preferences>
+  ) {
+    const previous = preferences
+
+    setPreferences((prev) => ({
+      ...prev,
+      ...updates,
+    }))
+
     try {
-      const result = findMealSuggestions(
-        picked,
-        pantry,
-        preferences,
-        staples,
-        Date.now().toString(),
+      await updatePreferences(updates)
+    } catch (error) {
+      // Revert if database update fails
+      setPreferences(previous)
+      alert('Failed to save preferences. Please try again.')
+    }
+  }
+
+  async function handleToggleCardShared(card: ChefCard) {
+    if (isUpdatingCard) return
+
+    const shared = !card.shared
+
+    // Optimistic update
+    setCards(prev =>
+      prev.map(c =>
+        c.id === card.id
+          ? { ...c, shared: shared }
+          : c
       )
-      if (!result.length) {
-        setToast('Add something to your wok first.')
-        return
-      }
-      setGenerating(true)
+    )
+
+    setIsUpdatingCard(true)
+    try {
+      await updateChefCard(card.id, {
+        shared: shared
+      })
+
+    } catch (error) {
+      // Rollback
+      setCards(prev =>
+        prev.map(c =>
+          c.id === card.id
+            ? { ...c, shared: card.shared }
+            : c
+        )
+      )
+
+      console.error('Failed to update sharing:', error)
+      setToast('Unable to update sharing. Please try again.')
+    } finally {
+      setIsUpdatingCard(false)
+    }
+  }
+
+  // Generate Meal Suggestions
+  async function generate() {
+    if (isGenerating) return
+
+    if (!picked.length) {
+      setToast('Add something to your wok first.')
+      return
+    }
+
+    setIsGenerating(true)
+    try {
+      const suggestedMeals = await findMealSuggestions(
+        picked,
+        staples,
+        preferences,
+        pantry,
+      )
+
       generationRef.current = setTimeout(() => {
         setRecipeIndex(null)
-        setMeals(result)
-        setGenerating(false)
+        setMeals(suggestedMeals)
+        setIsGenerating(false)
       }, 950)
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Try a different combination.')
     }
   }
-  function bookmark(meal: Meal) {
-    const exists = saved.some((i) => i.id === meal.id)
-    setSaved((prev) => (exists ? prev.filter((i) => i.id !== meal.id) : [...prev, meal]))
-    setToast(exists ? 'Removed from your saved recipes.' : 'Saved for another hungry evening.')
-  }
-  function completeCooking(meal: Meal) {
-    const result = consumeMealIngredients(meal, pantry)
+
+  // On complete cooking callback
+  async function onCompleteCooking(meal: Meal) {
+    const result = await consumeMealIngredients(meal, pantry)
     setPantry(result.pantry)
+
     setSelected([])
     setCooking(null)
     setFinished({ ...meal, rescued: result.rescued })
   }
-  function openReceipt() {
-    setReceiptStage('start')
-    const parsed = parseReceiptText(receiptSamples['Jaya Grocer'])
-    setReceiptText(receiptSamples['Jaya Grocer'])
-    setReceiptItems(parsed)
-    setReceiptChosen(parsed.map((i) => i.id))
-    setModal('receipt')
-  }
-  function reviewReceipt() {
-    const parsed = parseReceiptText(receiptText)
-    if (!parsed.length) {
-      setToast('No supported grocery lines found. Try one of the store samples.')
-      return
-    }
-    setReceiptItems(parsed)
-    setReceiptChosen(parsed.map((i) => i.id))
-    setReceiptStage('review')
-  }
-  function stockReceipt() {
-    const incoming = receiptItems.filter((i) => receiptChosen.includes(i.id))
-    setPantry((prev) => {
-      const next = [...prev]
-      incoming.forEach((item) => {
-        const existing = next.find((i) => i.icon === item.icon && i.name === item.name)
-        if (existing) {
-          const index = next.indexOf(existing)
-          next[index] = {
-            ...existing,
-            grams: existing.grams + item.grams,
-            days: Math.min(existing.days, item.days),
-          }
-        } else next.push({ ...item, id: `${item.id}-${Date.now()}` })
-      })
-      return next
-    })
-    setReceiptStage('done')
-    setToast(`${incoming.length} sample groceries added to your fridge.`)
-  }
-  function addItem(e: React.FormEvent) {
+
+  // Add new pantry item entry
+  async function addPantryItem(e: React.FormEvent) {
     e.preventDefault()
+
+    if (isAddingPantry) return
     if (!addName.trim()) return
-    setPantry((prev) => [
-      ...prev,
-      {
-        id: `custom-${Date.now()}`,
-        name: addName.trim(),
-        localName: 'Added by you',
-        grams: addGrams,
-        days: addDays,
-        category: addCategory,
-        icon: iconForCustomItem(addName, addCategory),
-      },
-    ])
-    setAddName('')
-    setModal(null)
-    setCategory('All items')
-    setSearch('')
-    setToast('A little more possibility in your fridge.')
+
+    setIsAddingPantry(true)
+    try {
+      const newItem = await createPantryItem(
+        {
+          name: addName.trim(),
+          localName: 'Added by you',
+          grams: addGrams,
+          days: addDays,
+          category: addCategory,
+          icon: iconForPantry(addCategory),
+        },
+      )
+      setPantry((prev) => [
+        ...prev,
+        newItem,
+      ])
+
+      setAddName('')
+      setModal(null)
+      setCategory('All items')
+      setSearch('')
+      setToast('A little more possibility in your fridge.')
+    } finally {
+      setIsAddingPantry(false)
+    }
   }
-  function resetDemo() {
-    setPantry(initialPantry)
-    setSelected(['kangkung', 'tofu', 'cabbage'])
-    setCards([])
-    setSaved([])
-    setPreferences(defaultPreferences)
-    setStaples(['Garlic', 'Kicap manis', 'Cooking oil'])
-    setModal(null)
-    setResetConfirm(false)
-    setToast('Fresh start. Your demo kitchen is ready.')
-  }
+
+  // View chef card from community feed
   function openCommunityMeal(card: ChefCard) {
     // Community recipes are previews; no inventory is deducted for ingredients you don't own.
     const adjusted = {
@@ -318,7 +390,8 @@ export default function DapurMate() {
       }),
       steps: [...card.meal.steps],
     }
-    adjusted.rescued = consumeMealIngredients(adjusted, pantry).rescued
+
+    adjusted.rescued = calculateMealConsumption(adjusted, pantry).rescued
     if (card.note)
       adjusted.steps = [
         ...adjusted.steps.slice(0, -1),
@@ -327,8 +400,99 @@ export default function DapurMate() {
           instruction: `${adjusted.steps[adjusted.steps.length - 1].instruction} Chef’s personal remix: ${card.note}`,
         },
       ]
+
     setRecipeIndex(0)
     setMeals([adjusted])
+  }
+
+  // Open receipt scanner
+  function openReceiptScanner() {
+    setReceiptText('')
+    setReceiptItems([])
+    setReceiptChosen([])
+
+    setReceiptPreview('')
+    setReceiptStage('start')
+    setModal('receipt')
+  }
+
+  // Send receipt to be parsed by AI
+  async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
+    if (isScanning) return
+
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    if (!file.type.startsWith('image/')) {
+      setToast('Choose an image file.')
+      return
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setToast('Please choose an image under 10MB.')
+      return
+    }
+
+    setReceiptPreview(URL.createObjectURL(file))
+
+    setIsScanning(true)
+    try {
+      const data = await scanReceipt(file)
+
+      setReceiptText(data.text)
+      setReceiptItems(data.items)
+      setReceiptChosen(data.items.map((item) => item.id))
+
+      setReceiptStage('review')
+      setModal('receipt')
+    } catch (error) {
+      setToast(
+        error instanceof Error ? error.message : 'Failed to scan receipt.',
+      )
+      setReceiptStage('start')
+    } finally {
+      setIsScanning(false)
+    }
+  }
+
+  // View items obtained from receipt parse
+  function reviewReceiptItems() {
+    if (!receiptItems.length) {
+      setToast('No grocery items found in receipt.')
+      return
+    }
+
+    setReceiptChosen(receiptItems.map(item => item.id))
+    setReceiptStage('review')
+  }
+
+  // Stock up receipt items
+  async function handleStockReceiptItems() {
+    if (isStocking) return
+
+    const incoming = receiptItems.filter(
+      item => receiptChosen.includes(item.id)
+    )
+    if (!incoming.length) {
+      setToast('Select at least one item.')
+      return
+    }
+
+    setIsStocking(true)
+    try {
+      const updatedPantry = await stockReceiptItems(incoming)
+      setPantry(updatedPantry)
+
+      setReceiptStage('done')
+      setToast(
+        `${incoming.length} groceries added to your fridge.`
+      )
+    } catch (error) {
+      console.error(error)
+      setToast('Failed to stock up. Please try again.')
+    } finally {
+      setIsStocking(false)
+    }
   }
 
   return (
@@ -484,13 +648,7 @@ export default function DapurMate() {
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                  <button
-                    onClick={openReceipt}
-                    className="hidden text-[10px] text-muted underline decoration-[#bbc2ad] underline-offset-4 sm:block"
-                  >
-                    Try a sample receipt
-                  </button>
-                  <button onClick={openReceipt} className={`${primaryButton} !rounded-lg`}>
+                  <button onClick={openReceiptScanner} className={`${primaryButton} !rounded-lg`}>
                     <ScanLine size={15} />
                     Scan a receipt
                     <Plus size={13} className="ml-1" />
@@ -668,7 +826,7 @@ export default function DapurMate() {
                       The everyday heroes you don’t need to scan.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-1.5">
-                      {starterStaples.map((s) => (
+                      {defaultStaples.map((s) => (
                         <button
                           key={s}
                           aria-pressed={staples.includes(s)}
@@ -804,11 +962,10 @@ export default function DapurMate() {
                           type="button"
                           aria-label="Decrease servings"
                           disabled={preferences.servings <= 1}
-                          onClick={() =>
-                            setPreferences((prev) => ({
-                              ...prev,
-                              servings: Math.max(1, prev.servings - 1),
-                            }))
+                          onClick={async () =>
+                            await handlePreferenceUpdate({
+                              servings: Math.max(1, preferences.servings - 1)
+                            })
                           }
                           className="grid size-8 place-items-center rounded-full border border-line bg-white text-forest hover:border-sage disabled:cursor-not-allowed disabled:opacity-30"
                         >
@@ -825,11 +982,10 @@ export default function DapurMate() {
                           type="button"
                           aria-label="Increase servings"
                           disabled={preferences.servings >= 8}
-                          onClick={() =>
-                            setPreferences((prev) => ({
-                              ...prev,
-                              servings: Math.min(8, prev.servings + 1),
-                            }))
+                          onClick={async () =>
+                            await handlePreferenceUpdate({
+                              servings: Math.max(1, preferences.servings + 1)
+                            })
                           }
                           className="grid size-8 place-items-center rounded-full border border-line bg-white text-forest hover:border-sage disabled:cursor-not-allowed disabled:opacity-30"
                         >
@@ -842,8 +998,10 @@ export default function DapurMate() {
                       icon={<Clock3 size={12} />}
                       options={['10 mins', '15 mins', '25 mins']}
                       value={`${preferences.time} mins`}
-                      onChange={(value) =>
-                        setPreferences({ ...preferences, time: parseInt(value) })
+                      onChange={async (value) =>
+                        await handlePreferenceUpdate({
+                          time: parseInt(value)
+                        })
                       }
                     />
                     <Preference
@@ -851,23 +1009,31 @@ export default function DapurMate() {
                       icon={<Flame size={12} />}
                       options={['Mild', 'Medium', 'Pedas']}
                       value={preferences.spice}
-                      onChange={(value) => setPreferences({ ...preferences, spice: value })}
+                      onChange={async (value) =>
+                        await handlePreferenceUpdate({
+                          spice: value
+                        })
+                      }
                     />
                     <Preference
                       label="Equipment"
                       icon={<CookingPot size={12} />}
                       options={['Wok / Stove', 'Air Fryer', 'Rice Cooker']}
                       value={preferences.equipment}
-                      onChange={(value) => setPreferences({ ...preferences, equipment: value })}
+                      onChange={(value) =>
+                        handlePreferenceUpdate({
+                          equipment: value
+                        })
+                      }
                     />
                     <button
                       onClick={generate}
-                      disabled={!picked.length || generating}
+                      disabled={!picked.length || isGenerating}
                       className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-orange py-3.5 text-[11px] font-semibold text-white shadow-[0_4px_10px_#d98b4520] hover:bg-[#cf8242] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <Sparkles size={15} className={generating ? 'animate-pulse' : ''} />
-                      {generating ? 'A little kitchen magic…' : 'Find my next meal'}
-                      {!generating && <ArrowRight size={14} className="ml-2" />}
+                      <Sparkles size={15} className={isGenerating ? 'animate-pulse' : ''} />
+                      {isGenerating ? 'A little kitchen magic…' : 'Find my next meal'}
+                      {!isGenerating && <ArrowRight size={14} className="ml-2" />}
                     </button>
                     <p className="mt-2.5 text-center text-[7px] text-[#a7ac9a]">
                       Demo suggestions · No AI or backend connected
@@ -894,7 +1060,7 @@ export default function DapurMate() {
                   </button>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {feed.slice(0, 2).map((card) => (
+                  {feedCards.slice(0, 2).map((card) => (
                     <CommunityPreview
                       card={card}
                       key={card.id}
@@ -1062,22 +1228,37 @@ export default function DapurMate() {
                       </p>
                       <div className="flex items-center justify-between">
                         <button
-                          onClick={() =>
-                            setCards((prev) =>
-                              prev.map((c) => (c.id === card.id ? { ...c, shared: !c.shared } : c)),
-                            )
-                          }
+                          disabled={isUpdatingCard}
+                          onClick={async () => { await handleToggleCardShared(card) }}
                           className="flex items-center gap-1.5 text-[10px] text-sage"
                         >
                           <Users size={13} />
-                          {card.shared ? 'In local community feed' : 'Add to local community feed'}
+                          {isUpdatingCard
+                            ? "Updating..."
+                            : card.shared
+                              ? "In local community feed"
+                              : "Add to local community feed"}
                         </button>
                         <button
-                          onClick={() => downloadCard(card, setToast)}
+                          disabled={isExporting}
+                          onClick={() => {
+                            if (isExporting) return
+                            setIsExporting(true)
+
+                            try {
+                              downloadCard(card, setToast)
+                            } finally {
+                              setIsExporting(false)
+                            }
+                          }}
                           aria-label={`Download Chef Card for ${card.meal.title}`}
                           className="text-sage"
                         >
-                          <Download size={16} />
+                          {isExporting ? (
+                            <Loader2 size={16} className="animate-spin" />
+                          ) : (
+                            <Download size={16} />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -1127,7 +1308,7 @@ export default function DapurMate() {
                           <ArrowRight size={14} />
                         </button>
                         <button
-                          onClick={() => bookmark(meal)}
+                          onClick={() => bookmarkAMeal(meal)}
                           aria-label={`Unsave ${meal.title}`}
                           className="rounded-xl border border-line px-3 text-sage"
                         >
@@ -1209,19 +1390,7 @@ export default function DapurMate() {
                   accept="image/*"
                   ref={fileRef}
                   className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    if (!file) return
-                    if (!file.type.startsWith('image/')) {
-                      setToast('Choose an image file.')
-                      return
-                    }
-                    if (file.size > 10 * 1024 * 1024) {
-                      setToast('Please choose an image under 10MB.')
-                      return
-                    }
-                    setReceiptPreview(URL.createObjectURL(file))
-                  }}
+                  onChange={onFileChange}
                 />
                 {receiptPreview ? (
                   <div className="mb-4 rounded-xl border border-line bg-white p-4">
@@ -1236,39 +1405,48 @@ export default function DapurMate() {
                       Preview only. Your image is not uploaded or read by AI.
                     </p>
                     <button
+                      disabled={isScanning}
                       onClick={() => fileRef.current?.click()}
                       className="mt-2 w-full text-center text-[10px] text-sage"
                     >
-                      Choose another image
+                      {isScanning ? "Scanning..." : "Choose another image"}
                     </button>
                   </div>
                 ) : (
                   <button
+                    disabled={isScanning}
                     onClick={() => fileRef.current?.click()}
                     className="mb-4 flex w-full flex-col items-center gap-3 rounded-xl border border-dashed border-[#cbd5bc] bg-[#f4f6ed] p-8 text-sage"
                   >
-                    <Upload size={25} />
-                    <span className="text-xs font-medium">Preview a receipt photo</span>
-                    <span className="text-[9px] text-muted">JPG, PNG, or WebP · up to 10MB</span>
+                    {isScanning ? (
+                      <span className="text-xs font-medium">Scanning receipt...</span>
+                    ) : (
+                      <>
+                        <Upload size={25} />
+                        <span className="text-xs font-medium">Preview a receipt photo</span>
+                        <span className="text-[9px] text-muted">
+                          JPG, PNG, or WebP · up to 10MB
+                        </span>
+                      </>
+                    )}
                   </button>
                 )}
-                <div className="mb-3 flex flex-wrap gap-2">
+                {/* <div className="mb-3 flex flex-wrap gap-2">
                   {(Object.keys(receiptSamples) as Array<keyof typeof receiptSamples>).map(
                     (store) => (
                       <button
                         key={store}
                         onClick={() => setReceiptText(receiptSamples[store])}
-                        className={`rounded-full border px-3 py-1.5 text-[9px] ${
-                          receiptText === receiptSamples[store]
-                            ? 'border-forest bg-forest text-white'
-                            : 'border-line bg-white text-muted'
-                        }`}
+                        className={`rounded-full border px-3 py-1.5 text-[9px] ${receiptText === receiptSamples[store]
+                          ? 'border-forest bg-forest text-white'
+                          : 'border-line bg-white text-muted'
+                          }`}
                       >
                         {store}
                       </button>
                     ),
                   )}
-                </div>
+                </div> */}
                 <label className="mb-4 block text-[10px] font-semibold">
                   Receipt lines
                   <textarea
@@ -1279,7 +1457,7 @@ export default function DapurMate() {
                     placeholder="Paste grocery lines here..."
                   />
                 </label>
-                <button onClick={reviewReceipt} className={`${primaryButton} w-full`}>
+                <button onClick={reviewReceiptItems} className={`${primaryButton} w-full`}>
                   <ScanLine size={16} />
                   Match groceries with local rules
                   <ArrowRight size={15} />
@@ -1292,9 +1470,9 @@ export default function DapurMate() {
             ) : receiptStage === 'review' ? (
               <>
                 <div className="mb-5 space-y-2">
-                  {receiptItems.map((item) => (
+                  {receiptItems.map((item, index) => (
                     <button
-                      key={item.id}
+                      key={`${index}`}
                       onClick={() =>
                         setReceiptChosen((prev) =>
                           prev.includes(item.id)
@@ -1320,12 +1498,14 @@ export default function DapurMate() {
                   ))}
                 </div>
                 <button
-                  onClick={stockReceipt}
-                  disabled={!receiptChosen.length}
+                  onClick={handleStockReceiptItems}
+                  disabled={!receiptChosen.length || isStocking}
                   className={`${primaryButton} w-full`}
                 >
-                  Stock my fridge · {receiptChosen.length} items
-                  <Plus size={16} />
+                  {isStocking
+                    ? "Stocking..."
+                    : `Stock my fridge · ${receiptChosen.length} items`}
+                  {!isStocking && <Plus size={16} />}
                 </button>
                 <p className="mt-3 text-center text-[9px] text-muted">
                   Existing items are topped up, not replaced.
@@ -1351,7 +1531,7 @@ export default function DapurMate() {
       )}
       {modal === 'add' && (
         <Dialog onClose={() => setModal(null)} title="Add a pantry item">
-          <form onSubmit={addItem} className="p-8">
+          <form onSubmit={addPantryItem} className="p-8">
             <Plus className="mb-5 text-sage" size={28} />
             <h2 className="font-display text-2xl font-bold tracking-tight">Something fresh?</h2>
             <p className="mb-6 mt-2 text-xs text-muted">
@@ -1407,9 +1587,9 @@ export default function DapurMate() {
                 <option>Pantry</option>
               </select>
             </label>
-            <button type="submit" className={`${primaryButton} w-full`}>
-              Add to my fridge
-              <Plus size={15} />
+            <button disabled={isAddingPantry} type="submit" className={`${primaryButton} w-full`}>
+              {isAddingPantry ? "Adding..." : "Add to my fridge"}
+              {!isAddingPantry && <Plus size={15} />}
             </button>
           </form>
         </Dialog>
@@ -1547,6 +1727,32 @@ export default function DapurMate() {
               Open your Chef Passport
               <Trophy size={15} />
             </button>
+            <button
+              disabled={isSigningOut}
+              onClick={async () => {
+                if (isSigningOut) return
+
+                try {
+                  await signOut()
+                  window.location.replace('/')
+                } finally {
+                  setIsSigningOut(false)
+                }
+              }}
+              className="flex w-full items-center justify-center gap-2 py-3 text-[11px] text-muted"
+            >
+              {isSigningOut ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  Signing out...
+                </>
+              ) : (
+                <>
+                  <RotateCcw size={13} />
+                  Sign out
+                </>
+              )}
+            </button>
             {resetConfirm ? (
               <div className="rounded-xl border border-[#e6d4bd] bg-[#f8eee1] p-4">
                 <p className="mb-4 text-xs leading-6 text-[#9d815b]">
@@ -1555,10 +1761,11 @@ export default function DapurMate() {
                 </p>
                 <div className="flex gap-3">
                   <button
+                    disabled={isResetting}
                     onClick={resetDemo}
                     className="rounded-lg bg-[#ad7855] px-4 py-2 text-xs text-white"
                   >
-                    Reset demo
+                    {isResetting ? "Resetting..." : "Reset demo"}
                   </button>
                   <button onClick={() => setResetConfirm(false)} className="text-xs text-muted">
                     Keep my kitchen
@@ -1582,7 +1789,7 @@ export default function DapurMate() {
           meals={meals}
           pantry={pantry}
           saved={saved}
-          onSave={bookmark}
+          onSave={bookmarkAMeal}
           onSelect={(meal) => setRecipeIndex(meals.indexOf(meal))}
           onClose={() => setMeals(null)}
         />
@@ -1594,7 +1801,7 @@ export default function DapurMate() {
           onBack={meals.length > 1 ? () => setRecipeIndex(null) : undefined}
           pantry={pantry}
           saved={saved}
-          onSave={bookmark}
+          onSave={bookmarkAMeal}
           onClose={() => setMeals(null)}
           onCook={(meal) => {
             setCooking(meal)
@@ -1607,27 +1814,32 @@ export default function DapurMate() {
           meal={cooking}
           sound={sound}
           onClose={() => setCooking(null)}
-          onComplete={() => completeCooking(cooking)}
+          onComplete={async () => await onCompleteCooking(cooking)}
         />
       )}
       {finished && (
         <MintCard
           meal={finished}
           onClose={() => setFinished(null)}
-          onMint={(note, shared) => {
-            const card: ChefCard = {
-              id: `chef-${Date.now()}`,
-              meal: finished,
-              note,
-              shared,
-              chef: 'Aina Z.',
-              date: new Date().toISOString(),
-            }
-            setCards((prev) => [card, ...prev])
+          onMint={async (note, shared) => {
+            const newCard = await createChefCard(
+              {
+                meal: finished,
+                note,
+                shared,
+                chef: 'Aina Z.',
+                date: new Date().toISOString(),
+              }
+            )
+            setCards((prev) => [
+              ...prev,
+              newCard,
+            ])
+
             setFinished(null)
             setView('Chef Passport')
             setToast('Your little kitchen victory, kept forever in this browser.')
-            return card
+            return newCard
           }}
         />
       )}
@@ -2334,7 +2546,7 @@ function MintCard({
 }: {
   meal: Meal
   onClose: () => void
-  onMint: (note: string, shared: boolean) => ChefCard
+  onMint: (note: string, shared: boolean) => Promise<ChefCard>
 }) {
   const [note, setNote] = useState('')
   const [shared, setShared] = useState(false)
@@ -2432,7 +2644,7 @@ function MintCard({
           Export Chef Card as PNG
         </button>
         <button
-          onClick={() => onMint(note, shared)}
+          onClick={async () => await onMint(note, shared)}
           className="mt-3 flex w-full items-center justify-center gap-2 py-2 text-[11px] text-sage"
         >
           Keep it in my Chef Passport

@@ -1,0 +1,283 @@
+'use server'
+
+import { requireUser } from '@/lib/auth/server'
+import { createClient } from '@/lib/supabase/server'
+
+import type {
+  Preferences,
+  PantryItem,
+  Meal,
+  ChefCard,
+} from './types'
+import { mapChefCard, mapPantryItem } from './mappers'
+
+async function getSupabase() {
+  await requireUser()
+  return createClient()
+}
+
+export async function resetDemoData() {
+  const supabase = await getSupabase()
+
+  const { data: userData, error: userError } = await supabase.auth.getUser()
+  if (userError) throw userError
+  if (!userData.user) throw new Error('Unauthorized')
+
+  const { data, error } = await supabase.rpc(
+    'seed_user_data',
+    {
+      p_user_id: userData.user.id,
+    }
+  )
+
+  if (error) throw error
+}
+// ─── Pantry ───────────────────────────────
+
+// Create a pantry item
+export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
+  const supabase = await getSupabase()
+
+  const { data: userData, error: userError } = await supabase.auth.getUser()
+  if (userError) throw userError
+  if (!userData.user) throw new Error('Unauthorized')
+
+  const { data: item, error } = await supabase
+    .from('pantry_items')
+    .insert({
+      user_id: userData.user.id,
+      name: data.name,
+      local_name: data.localName,
+      grams: data.grams,
+      days: data.days,
+      category: data.category,
+      icon: data.icon,
+    })
+    .select('*')
+    .single()
+
+  if (error) throw error
+
+  return mapPantryItem(item)
+}
+
+function toPantryItemUpdate(data: Partial<Omit<PantryItem, 'id'>>) {
+  return {
+    ...(data.name !== undefined && { name: data.name }),
+    ...(data.localName !== undefined && { local_name: data.localName }),
+    ...(data.grams !== undefined && { grams: data.grams }),
+    ...(data.days !== undefined && { days: data.days }),
+    ...(data.category !== undefined && { category: data.category }),
+    ...(data.icon !== undefined && { icon: data.icon }),
+    updated_at: new Date().toISOString(),
+  }
+}
+
+export async function updatePantryItem(
+  id: string,
+  data: Partial<Omit<PantryItem, 'id'>>,
+) {
+  const supabase = await getSupabase()
+
+  const { data: item, error } = await supabase
+    .from('pantry_items')
+    .update({
+      ...toPantryItemUpdate(data),
+    })
+    .eq('id', id)
+    .select('*')
+    .maybeSingle();
+
+  if (error) throw error
+
+  if (!item) {
+    throw new Error('Pantry item not found or access denied');
+  }
+
+  return mapPantryItem(item);
+}
+
+export async function updatePantryItems(
+  items: PantryItem[],
+) {
+  if (!items.length) return
+
+  const supabase = await getSupabase()
+
+  const { error } = await supabase.rpc('update_pantry_items', {
+    items: items.map(item => ({
+      id: item.id,
+      ...toPantryItemUpdate(item),
+    })),
+  })
+
+  if (error) throw error
+}
+
+export async function stockReceiptItems(
+  items: Omit<PantryItem, 'id'>[]
+): Promise<PantryItem[]> {
+  if (!items.length) return []
+
+  const supabase = await getSupabase()
+
+  const { data, error } = await supabase.rpc(
+    'stock_receipt_items',
+    {
+      items: items.map(item => ({
+        name: item.name,
+        localName: item.localName,
+        grams: item.grams,
+        days: item.days,
+        category: item.category,
+        icon: item.icon ?? null,
+      })),
+    }
+  )
+
+  if (error) {
+    console.error('Stock receipt items failed:', error)
+    throw error
+  }
+
+  return (data ?? []).map(mapPantryItem)
+}
+
+
+// ─── Preferences ─────────────────────────
+
+function toPreferenceUpdate(data: Partial<Omit<Preferences, 'id'>>) {
+  return {
+    ...(data.servings !== undefined && { servings: data.servings }),
+    ...(data.time !== undefined && { time: data.time }),
+    ...(data.spice !== undefined && { spice: data.spice }),
+    ...(data.equipment !== undefined && { equipment: data.equipment }),
+    updated_at: new Date().toISOString(),
+  }
+}
+
+export async function updatePreferences(
+  preferences: Partial<Omit<Preferences, 'id'>>
+) {
+  const supabase = await getSupabase()
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser()
+  if (authError || !user) {
+    throw new Error('Unauthorized')
+  }
+
+  const { data, error } = await supabase
+    .from('preferences')
+    .upsert(
+      {
+        user_id: user.id,
+        ...toPreferenceUpdate(preferences),
+      },
+      {
+        onConflict: 'user_id',
+      }
+    )
+    .select()
+    .single()
+
+  if (error) {
+    console.error('Update preferences failed:', error)
+    throw error
+  }
+
+  return data as Preferences
+}
+
+
+// ─── Chef Cards ──────────────────────────
+
+export async function createChefCard(data: Omit<ChefCard, 'id'>) {
+  const supabase = await getSupabase()
+
+  const { data: userData, error: userError } = await supabase.auth.getUser()
+  if (userError) throw userError
+  if (!userData.user) throw new Error('Unauthorized')
+
+  const { data: item, error } = await supabase
+    .from('pantry_items')
+    .insert({
+      user_id: userData.user.id,
+      meal_json: data.meal,
+      note: data.note,
+      shared: data.shared,
+      date: data.date,
+      chef: data.chef,
+    })
+    .select('*')
+    .single()
+
+  if (error) throw error
+
+  return mapChefCard(item)
+}
+
+function toChefCardUpdate(data: Partial<Omit<ChefCard, 'id'>>) {
+  return {
+    ...(data.meal !== undefined && { meal: data.meal }),
+    ...(data.note !== undefined && { note: data.note }),
+    ...(data.shared !== undefined && { shared: data.shared }),
+    ...(data.date !== undefined && { date: data.date }),
+    ...(data.chef !== undefined && { chef: data.chef }),
+    updated_at: new Date().toISOString(),
+  }
+}
+
+export async function updateChefCard(
+  id: string,
+  data: Partial<Omit<ChefCard, 'id'>>,
+) {
+  const supabase = await getSupabase()
+
+  const { data: item, error } = await supabase
+    .from('chef_cards')
+    .update({
+      ...toChefCardUpdate(data),
+    })
+    .eq('id', id)
+    .select('*')
+    .maybeSingle();
+
+  if (error) throw error
+
+  if (!item) {
+    throw new Error('Chef Card not found or access denied');
+  }
+
+  return mapChefCard(item);
+}
+
+export async function getChefCardsFeed(): Promise<ChefCard[]> {
+  const supabase = await getSupabase()
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser()
+
+  if (authError || !user) {
+    throw new Error('Unauthorized')
+  }
+
+  const { data, error } = await supabase
+    .from('chef_cards')
+    .select('*')
+    .eq('shared', true)
+    .neq('user_id', user.id)
+    .order('created_at', { ascending: false })
+    .limit(30)
+
+  if (error) {
+    console.error('Fetch shared chef cards failed:', error)
+    throw error
+  }
+
+  return (data ?? []).map(mapChefCard)
+}
