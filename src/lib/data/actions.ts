@@ -98,7 +98,7 @@ export async function updatePantryItem(
 }
 
 export async function updatePantryItems(
-  items: PantryItem[],
+  items: (Pick<PantryItem, 'id'> & Partial<Omit<PantryItem, 'id'>>)[],
 ) {
   if (!items.length) return
 
@@ -202,7 +202,7 @@ export async function createChefCard(data: Omit<ChefCard, 'id'>) {
   if (!userData.user) throw new Error('Unauthorized')
 
   const { data: item, error } = await supabase
-    .from('pantry_items')
+    .from('chef_cards')
     .insert({
       user_id: userData.user.id,
       meal_json: data.meal,

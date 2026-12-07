@@ -1,17 +1,17 @@
 
 import { updatePantryItems } from '@/lib/data/actions'
-import type { Meal, PantryItem } from "@/lib/data/types"
+import type { Meal, MealUse, PantryItem } from "@/lib/data/types"
 
 export type MealIngredientStatus = {
   key: string
   name: string
-  icon: string
+  icon: string | null
   required: number
   available: number
   missing: number
 }
 
-function ingredientKey(item: { name: string; icon: string }) {
+function ingredientKey(item: MealUse) {
   const heroIcons = [
     'cabbage',
     'tofu',
@@ -23,7 +23,7 @@ function ingredientKey(item: { name: string; icon: string }) {
     'mushroom',
   ]
 
-  return heroIcons.includes(item.icon)
+  return item.icon && heroIcons.includes(item.icon)
     ? item.icon
     : item.name.trim().toLowerCase()
 }
@@ -119,7 +119,7 @@ export function calculateMealConsumption(
       grams: quantities.get(item.id) ?? item.grams,
     })),
     rescued,
-  }
+  } as {pantry: PantryItem[], rescued: number}
 }
 
 // Consume remaining pantry quantities, prioritising ingredients expiring soon

@@ -443,8 +443,6 @@ export default function DapurMate({
       setReceiptItems(data.items)
       setReceiptChosen(data.items.map((item) => item.id))
 
-      setReceiptStage('review')
-      setModal('receipt')
     } catch (error) {
       setToast(
         error instanceof Error ? error.message : 'Failed to scan receipt.',
@@ -1457,10 +1455,19 @@ export default function DapurMate({
                     placeholder="Paste grocery lines here..."
                   />
                 </label>
-                <button onClick={reviewReceiptItems} className={`${primaryButton} w-full`}>
-                  <ScanLine size={16} />
-                  Match groceries with local rules
-                  <ArrowRight size={15} />
+                <button disabled={isScanning} onClick={reviewReceiptItems} className={`${primaryButton} w-full`}>
+                  {isScanning ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" />
+                      Scanning receipt...
+                    </>
+                  ) : (
+                    <>
+                      <ScanLine size={16} />
+                      Match groceries with local rules
+                      <ArrowRight size={15} />
+                    </>
+                  )}
                 </button>
                 <p className="mt-3 text-center text-[8px] leading-4 text-muted">
                   Supports common Malay/English names, weights in g/kg/ml/L, non-food filtering, and
