@@ -21,7 +21,7 @@ const PantryItemSchema = z.object({
   localName: z.string().max(60),
   grams: z.number().nonnegative(),
   days: z.number(),
-  category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+  category: z.object({ id: z.string().uuid(), name: z.string().min(1).max(60) }),
   icon: z.string(),
 })
 

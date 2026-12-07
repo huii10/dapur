@@ -3,11 +3,12 @@ import OpenAI from "openai";
 import { z } from 'zod'
 
 import type {
+  Category,
   PantryItem,
   Preferences,
-  Meal
+  Meal,
+  ReceiptIngredientDraft,
 } from '@/lib/data/types'
-import type { ReceiptIngredient } from '@/lib/data/types'
 
 const chatModelName = "ilmu-mini-v3.3"
 const ocrModelName = "ilmu-vision-v1.3"
@@ -25,7 +26,7 @@ const ReceiptIngredientSchema = z.object({
   productIdentity: z.string().trim().max(160).nullable().default(null),
   quantityDescription: z.string().trim().max(80).nullable().default(null),
   grams: z.number().int().min(0).max(10_000),
-  category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+  categoryId: z.string().uuid(),
   days: z.number().int().min(0).max(365),
 })
 
@@ -229,8 +230,10 @@ export async function extractReceiptText(
 // Convert receipt text into structured ingredients
 export async function extractReceiptIngredients(
   receiptText: string,
-): Promise<Omit<ReceiptIngredient, 'id' | 'ingredientId'>[]> {
+  categories: Category[],
+): Promise<ReceiptIngredientDraft[]> {
   try {
+    if (!categories.length) throw new Error('No grocery categories are configured')
     const prompt = `
       Extract food ingredients and edible packaged products from the receipt text.
       Preserve each exact source line in originalDescription. Ignore non-food items,
@@ -240,15 +243,25 @@ export async function extractReceiptIngredients(
       name only when the species is confidently identifiable; otherwise null.
       Mark biological ingredients as biological. Mark branded or formulated food
       products as packaged_product and identify them by their product name; never
-      invent a scientific name for a packaged product. Keep quantityDescription
-      only when stated on the receipt. Convert to grams only for an explicit mass
-      quantity with a reliable conversion; otherwise grams is 0. Never infer a
-      weight. Categorize as Vegetables, Protein, or Pantry. Estimate typical
-      storage days. Return at most 50 items, as JSON with an items array matching:
+      invent a scientific name for a packaged product. If a quantity is printed,
+      preserve it in quantityDescription and convert it to grams only when the
+      unit conversion is reliable. If quantity is not printed, estimate the
+      average single-purchase amount a Malaysian consumer typically buys for
+      that product: use the average ordinary retail pack size for packaged goods
+      or the average piece, bunch, or market purchase amount for fresh produce.
+      Set grams to that estimated amount when reasonable and prefix quantityDescription with
+      "Typical purchase estimate:" to distinguish it from receipt data. Return
+      grams 0 and quantityDescription null only when a useful estimate is not
+      supportable. Never claim an estimate was printed or change originalDescription.
+      Choose categoryId only from the available categories listed here; choose
+      the closest fit. Estimate typical storage days. Return at most 50 items,
+      as JSON with an items array matching:
+      ${JSON.stringify(categories.map(({ id, name }) => ({ id, name })))}
       {"originalDescription":"...","name":"...","localName":"...",
       "scientificName":null,"aliases":[{"name":"...","language":"ms"}],
       "ingredientKind":"biological","productIdentity":null,
-      "quantityDescription":null,"grams":0,"category":"Pantry","days":5}
+      "quantityDescription":"Typical purchase estimate: about 250 g",
+      "grams":250,"categoryId":"${categories[0].id}","days":5}
 
       Receipt text:\n${receiptText.slice(0, 12000)}
         `;
@@ -279,7 +292,13 @@ export async function extractReceiptIngredients(
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.items)) throw new Error('Invalid AI response: items must be an array')
 
-    return z.array(ReceiptIngredientSchema).max(50).parse(parsed.items).map((item) => ({
+    const items = z.array(ReceiptIngredientSchema).max(50).parse(parsed.items)
+    const categoryIds = new Set(categories.map((category) => category.id))
+    if (items.some((item) => !categoryIds.has(item.categoryId))) {
+      throw new Error('Agent returned an unknown grocery category')
+    }
+
+    return items.map((item) => ({
       ...item,
       scientificName: item.ingredientKind === 'biological'
         && item.scientificName

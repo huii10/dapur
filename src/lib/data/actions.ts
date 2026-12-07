@@ -18,7 +18,7 @@ const createPantryItemSchema = z.object({
   localName: z.string().trim().min(1).max(60),
   grams: z.number().int().min(1).max(10_000),
   days: z.number().int().min(0).max(365),
-  category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+  category: z.object({ id: z.string().uuid(), name: z.string().min(1).max(60) }),
   icon: z.enum([
     'tomato.webp',
     'tofu.webp',
@@ -30,6 +30,12 @@ const createPantryItemSchema = z.object({
     'cabbage.webp',
   ]).nullable(),
 })
+
+const editPantryItemSchema = z.object({
+  grams: z.number().int().min(0).max(10_000),
+  days: z.number().int().min(0).max(365),
+  category: z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(60) }),
+}).strict()
 
 async function getSupabase() {
   await requireUser()
@@ -71,7 +77,7 @@ export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
     p_scientific_name: null,
     p_product_identity: null,
     p_kind: 'biological',
-    p_category: parsed.data.category,
+    p_category_id: parsed.data.category.id,
     p_aliases: [],
   })
   if (ingredientError || !ingredient) throw ingredientError ?? new Error('Could not link ingredient')
@@ -84,11 +90,11 @@ export async function createPantryItem(data: Omit<PantryItem, 'id'>) {
       local_name: parsed.data.localName,
       grams: parsed.data.grams,
       days: parsed.data.days,
-      category: parsed.data.category,
+      category_id: parsed.data.category.id,
       icon: parsed.data.icon,
       ingredient_id: ingredient.id,
     })
-    .select('*')
+    .select('*, category:categories!pantry_items_category_id_fkey(id,name)')
     .single()
 
   if (error) throw error
@@ -102,7 +108,7 @@ function toPantryItemUpdate(data: Partial<Omit<PantryItem, 'id'>>) {
     ...(data.localName !== undefined && { local_name: data.localName }),
     ...(data.grams !== undefined && { grams: data.grams }),
     ...(data.days !== undefined && { days: data.days }),
-    ...(data.category !== undefined && { category: data.category }),
+    ...(data.category !== undefined && { category_id: data.category.id }),
     ...(data.icon !== undefined && { icon: data.icon }),
     updated_at: new Date().toISOString(),
   }
@@ -110,26 +116,52 @@ function toPantryItemUpdate(data: Partial<Omit<PantryItem, 'id'>>) {
 
 export async function updatePantryItem(
   id: string,
-  data: Partial<Omit<PantryItem, 'id'>>,
-) {
-  const supabase = await getSupabase()
-
-  const { data: item, error } = await supabase
-    .from('pantry_items')
-    .update({
-      ...toPantryItemUpdate(data),
-    })
-    .eq('id', id)
-    .select('*')
-    .maybeSingle();
-
-  if (error) throw error
-
-  if (!item) {
-    throw new Error('Pantry item not found or access denied');
+  data: Pick<PantryItem, 'grams' | 'days' | 'category'>,
+): Promise<{ ok: true; item: PantryItem } | { ok: false; error: string }> {
+  const idResult = z.string().uuid().safeParse(id)
+  const parsed = editPantryItemSchema.safeParse(data)
+  if (!idResult.success || !parsed.success) {
+    return { ok: false, error: 'Check the quantity, use-by days, and category.' }
   }
 
-  return mapPantryItem(item);
+  try {
+    const supabase = await getSupabase()
+    const { data: item, error } = await supabase
+      .from('pantry_items')
+      .update(toPantryItemUpdate(parsed.data))
+      .eq('id', idResult.data)
+      .select('*, category:categories!pantry_items_category_id_fkey(id,name)')
+      .maybeSingle()
+
+    if (error) return { ok: false, error: 'Could not update this pantry item.' }
+    if (!item) return { ok: false, error: 'Pantry item not found or access denied.' }
+    return { ok: true, item: mapPantryItem(item) }
+  } catch {
+    return { ok: false, error: 'Could not update this pantry item.' }
+  }
+}
+
+export async function deletePantryItem(
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const parsed = z.string().uuid().safeParse(id)
+  if (!parsed.success) return { ok: false, error: 'Invalid pantry item.' }
+
+  try {
+    const supabase = await getSupabase()
+    const { data, error } = await supabase
+      .from('pantry_items')
+      .delete()
+      .eq('id', parsed.data)
+      .select('id')
+      .maybeSingle()
+
+    if (error) return { ok: false, error: 'Could not remove this pantry item.' }
+    if (!data) return { ok: false, error: 'Pantry item not found or access denied.' }
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'Could not remove this pantry item.' }
+  }
 }
 
 export async function updatePantryItems(
@@ -167,7 +199,8 @@ export async function stockReceiptItems(
     aliases: z.array(z.object({ name: z.string().trim().min(1).max(100), language: z.string().trim().min(2).max(12) })).max(15),
     grams: z.number().int().min(0).max(10_000),
     days: z.number().int().min(0).max(365),
-    category: z.enum(['Vegetables', 'Protein', 'Pantry']),
+    category: z.object({ id: z.string().uuid(), name: z.string().min(1).max(60) }),
+    categoryId: z.string().uuid(),
     icon: z.enum(['tomato.webp','tofu.webp','mushroom.webp','kangkung.webp','eggs.webp','chicken.webp','carrot.webp','cabbage.webp']).nullable(),
   })).max(50)
   const parsed = receiptItemsSchema.safeParse(items)
@@ -186,7 +219,7 @@ export async function stockReceiptItems(
         quantityDescription: item.quantityDescription,
         grams: item.grams,
         days: item.days,
-        category: item.category,
+        categoryId: item.categoryId,
         icon: item.icon ?? null,
       })),
     }
@@ -197,7 +230,15 @@ export async function stockReceiptItems(
     throw error
   }
 
-  return (data ?? []).map(mapPantryItem)
+  if (!data?.length) return []
+  const categoryIds = [...new Set(data.map((row: any) => row.category_id))]
+  const { data: categories, error: categoriesError } = await supabase
+    .from('categories')
+    .select('id,name')
+    .in('id', categoryIds)
+  if (categoriesError) throw categoriesError
+  const categoryById = new Map((categories ?? []).map((item) => [item.id, item]))
+  return data.map((row: any) => mapPantryItem({ ...row, category: categoryById.get(row.category_id) }))
 }
 
 // ─── Preferences ─────────────────────────

@@ -28,9 +28,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Receipt text must be between 1 and 12,000 characters.', requestId }, { status: 400 })
     }
 
+    const { data: categories, error: categoriesError } = await supabase
+      .from('categories')
+      .select('id,name')
+      .order('name')
+    if (categoriesError) throw categoriesError
+    if (!categories?.length) throw new Error('No grocery categories are configured')
+
     debugLog(requestId, 'RECEIPT_MATCH_REQUESTED', { characterCount: parsed.data.text.length })
     const agentStart = performance.now()
-    const extractedItems = await extractReceiptIngredients(parsed.data.text)
+    const extractedItems = await extractReceiptIngredients(parsed.data.text, categories)
     debugTime(requestId, 'RECEIPT_MATCH_AGENT_COMPLETED', agentStart)
 
     const items: ReceiptIngredient[] = await Promise.all(extractedItems.map(async (item) => {
@@ -42,14 +49,18 @@ export async function POST(request: NextRequest) {
           ? item.productIdentity ?? item.name
           : null,
         p_kind: item.ingredientKind,
-        p_category: item.category,
+        p_category_id: item.categoryId,
         p_aliases: item.aliases,
       })
       if (error || !ingredient) throw error ?? new Error('Ingredient matching failed')
+      const category = categories.find((candidate) => candidate.id === ingredient.category_id)
+      if (!category) throw new Error('Ingredient category is unavailable')
       return {
         ...item,
         id: randomUUID(),
         ingredientId: ingredient.id,
+        categoryId: ingredient.category_id,
+        category,
         name: ingredient.canonical_name,
         localName: ingredient.local_name ?? item.localName,
         scientificName: ingredient.scientific_name,

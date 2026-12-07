@@ -214,11 +214,14 @@ export function WokArt({
   children,
   active = false,
   small = false,
+  fullness = 0,
 }: {
   children?: ReactNode
   active?: boolean
   small?: boolean
+  fullness?: number
 }) {
+  const liquid = Math.max(0, Math.min(100, fullness))
   return (
     <div className={`relative mx-auto ${small ? 'h-44 w-64' : 'h-48 w-[284px] max-w-full'}`}>
       <svg
@@ -244,6 +247,25 @@ export function WokArt({
         <ellipse cx="135" cy="106" rx="104" ry="48" fill={`url(#${small ? 'rim-small' : 'rim'})`} />
         <ellipse cx="135" cy="105" rx="98" ry="43" fill="#2c3b32" />
         <ellipse cx="135" cy="104" rx="82" ry="32" fill="#39463b" />
+        {liquid > 0 && (
+          <g>
+            <ellipse
+              cx="135"
+              cy="108"
+              rx={22 + liquid * 0.58}
+              ry={8 + liquid * 0.21}
+              fill="#bf9757"
+              opacity={0.24 + liquid * 0.004}
+            />
+            <path
+              d={`M${86 - liquid * 0.2} 105 Q135 ${99 - liquid * 0.04} ${184 + liquid * 0.2} 105`}
+              stroke="#f3d99e"
+              strokeWidth="2"
+              opacity=".42"
+              fill="none"
+            />
+          </g>
+        )}
         <path d="M24 102c-30-20-28 19 9 20" stroke="#78847a" strokeWidth="8" fill="none" />
         <path
           d="M51 134c23 28 99 42 154 13"

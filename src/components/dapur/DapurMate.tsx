@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft,
   ArrowRight,
+  AlertTriangle,
   Bell,
   Bookmark,
   Check,
@@ -16,6 +17,7 @@ import {
   Clock3,
   CookingPot,
   Download,
+  FileImage,
   Flame,
   Heart,
   Leaf,
@@ -23,6 +25,7 @@ import {
   Loader2,
   Minus,
   Pause,
+  Pencil,
   Play,
   Plus,
   Refrigerator,
@@ -33,6 +36,7 @@ import {
   Sparkles,
   Sprout,
   Timer,
+  Trash2,
   Trophy,
   Upload,
   Users,
@@ -59,7 +63,7 @@ import type {
   ReceiptIngredient,
 } from '@/lib/data/types'
 import { matchReceiptText, scanReceipt } from '@/lib/api/receipt-scanning'
-import { createChefCard, createPantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePreferences } from '@/lib/data/actions'
+import { createChefCard, createPantryItem, deletePantryItem, getChefCardsFeed, resetDemoData, stockReceiptItems, updateChefCard, updatePantryItem, updatePreferences } from '@/lib/data/actions'
 import { ingredientImageForName } from './utils/pantry-icon'
 import { signOut } from '@/lib/auth/client'
 
@@ -96,7 +100,7 @@ export default function DapurMate({
   // View State Data
   const [view, setView] = useState<View>('My Kitchen')
   const [ready, setReady] = useState(false)
-  const [category, setCategory] = useState('All items')
+  const [category, setCategory] = useState('all')
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [modal, setModal] = useState<ModalType>(null)
@@ -109,6 +113,7 @@ export default function DapurMate({
   const [finished, setFinished] = useState<Meal | null>(null)
   const [receiptStage, setReceiptStage] = useState<'start' | 'review' | 'done'>('start')
   const [receiptPreview, setReceiptPreview] = useState('')
+  const [receiptFileName, setReceiptFileName] = useState('')
   const [receiptText, setReceiptText] = useState<string>('')
   const [receiptItems, setReceiptItems] = useState<ReceiptIngredient[]>([])
   const [receiptChosen, setReceiptChosen] = useState<String[]>([])
@@ -116,10 +121,17 @@ export default function DapurMate({
   const [addName, setAddName] = useState('')
   const [addGrams, setAddGrams] = useState(250)
   const [addDays, setAddDays] = useState(5)
-  const [addCategory, setAddCategory] = useState<PantryItem['category']>('Vegetables')
+  const [addCategoryId, setAddCategoryId] = useState(initialData.categories[0]?.id ?? '')
+  const [editingPantryItem, setEditingPantryItem] = useState<PantryItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<PantryItem | null>(null)
+  const [editGrams, setEditGrams] = useState(0)
+  const [editDays, setEditDays] = useState(0)
+  const [editCategoryId, setEditCategoryId] = useState('')
   const [resetConfirm, setResetConfirm] = useState(false)
 
   const [isAddingPantry, setIsAddingPantry] = useState(false)
+  const [isSavingPantryEdit, setIsSavingPantryEdit] = useState(false)
+  const [isDeletingPantryItem, setIsDeletingPantryItem] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
   const [isMatchingReceipt, setIsMatchingReceipt] = useState(false)
   const [isStocking, setIsStocking] = useState(false)
@@ -135,14 +147,15 @@ export default function DapurMate({
   const totalSavings = cards.reduce((sum, c) => sum + c.meal.savings, 0)
 
   const picked = pantry.filter((i) => selected.includes(i.id) && i.grams > 0)
+  const wokFillPercent = Math.min(100, Math.round(picked.reduce((sum, item) => sum + item.grams, 0) / 1500 * 100))
+  const hasProteinSelected = picked.some((item) => item.category.name.toLowerCase().includes('protein'))
   const urgent = pantry.filter((i) => i.days <= 2 && i.grams > 0)
   const displayedItems = pantry
     .filter(
       (i) =>
-        i.grams > 0 &&
-        (category === 'All items' ||
-          (category === 'Use soon' && i.days <= 2) ||
-          category === i.category) &&
+        (category === 'all' ||
+          (category === 'use-soon' && i.days <= 2) ||
+          category === i.category.id) &&
         `${i.name} ${i.localName}`.toLowerCase().includes(search.toLowerCase()),
     )
     .sort((a, b) => a.days - b.days)
@@ -161,7 +174,7 @@ export default function DapurMate({
       setStaples(localData.staples)
       setSaved(localData.saved.filter((m: Meal) => m.uses && m.steps))
     } catch {
-      setToast('Browser storage is unavailable. You can still try the demo.')
+      setToast('Browser storage is unavailable. Your pantry will still work, but saved recipes may not stay on this device.')
     }
 
     setReady(true)
@@ -184,7 +197,7 @@ export default function DapurMate({
         saved,
       });
     } catch {
-      /* The demo remains usable without storage. */
+      /* Continue if this browser cannot save local recipes. */
     }
   }, [ready, pantry, selected, preferences, staples, cards, saved])
 
@@ -219,7 +232,7 @@ export default function DapurMate({
     return () => clearInterval(interval)
   }, [refreshFeed])
 
-  // Reset Demo using initial seed data
+  // Restore the starter pantry and clear saved local recipes.
   async function resetDemo() {
     if (isResetting) return
 
@@ -364,7 +377,7 @@ export default function DapurMate({
           localName: 'Added by you',
           grams: addGrams,
           days: addDays,
-          category: addCategory,
+          category: initialData.categories.find((item) => item.id === addCategoryId)!,
           icon: ingredientImageForName(cleanName),
         },
       )
@@ -375,7 +388,7 @@ export default function DapurMate({
 
       setAddName('')
       setModal(null)
-      setCategory('All items')
+      setCategory('all')
       setSearch('')
       setToast('Ingredient added to your fridge.')
     } catch (error) {
@@ -386,6 +399,66 @@ export default function DapurMate({
       )
     } finally {
       setIsAddingPantry(false)
+    }
+  }
+
+  function startEditingPantryItem(item: PantryItem) {
+    setEditingPantryItem(item)
+    setEditGrams(item.grams)
+    setEditDays(item.days)
+    setEditCategoryId(item.category.id)
+  }
+
+  async function savePantryItemEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editingPantryItem || isSavingPantryEdit) return
+    const categoryOption = initialData.categories.find((item) => item.id === editCategoryId)
+    if (!categoryOption) {
+      setToast('Choose a category for this ingredient.')
+      return
+    }
+
+    setIsSavingPantryEdit(true)
+    try {
+      const result = await updatePantryItem(editingPantryItem.id, {
+        grams: editGrams,
+        days: editDays,
+        category: categoryOption,
+      })
+      if (!result.ok) {
+        setToast(result.error)
+        return
+      }
+      setPantry((current) => current.map((item) => item.id === result.item.id ? result.item : item))
+      if (result.item.grams === 0) {
+        setSelected((current) => current.filter((id) => id !== result.item.id))
+      }
+      setEditingPantryItem(null)
+      setToast(`${result.item.name} updated.`)
+    } catch {
+      setToast('Could not update this pantry item.')
+    } finally {
+      setIsSavingPantryEdit(false)
+    }
+  }
+
+  async function confirmDeletePantryItem() {
+    if (!deleteTarget || isDeletingPantryItem) return
+    setIsDeletingPantryItem(true)
+    try {
+      const result = await deletePantryItem(deleteTarget.id)
+      if (!result.ok) {
+        setToast(result.error)
+        return
+      }
+      setPantry((current) => current.filter((item) => item.id !== deleteTarget.id))
+      setSelected((current) => current.filter((id) => id !== deleteTarget.id))
+      setToast(`${deleteTarget.name} removed from your fridge.`)
+      setDeleteTarget(null)
+    } catch {
+      setToast('Could not remove this pantry item.')
+    } finally {
+      setIsDeletingPantryItem(false)
     }
   }
 
@@ -429,6 +502,7 @@ export default function DapurMate({
     setReceiptChosen([])
 
     setReceiptPreview('')
+    setReceiptFileName('')
     setReceiptStage('start')
     setModal('receipt')
   }
@@ -451,6 +525,7 @@ export default function DapurMate({
     }
 
     setReceiptPreview(URL.createObjectURL(file))
+    setReceiptFileName(file.name)
     setReceiptText('')
     setReceiptItems([])
     setReceiptChosen([])
@@ -628,7 +703,7 @@ export default function DapurMate({
               className="flex items-center gap-1.5 rounded-full border border-[#e1e6d6] bg-[#f1f4e9] px-2.5 py-1.5 text-[9px] font-medium text-[#7a8a61]"
             >
               <span className="size-1.5 rounded-full bg-[#9aae77]" />
-              Interactive demo
+              Kitchen guide
             </button>
             <span className="hidden h-5 border-l border-line sm:block" />
             <button
@@ -697,7 +772,7 @@ export default function DapurMate({
                         Your ingredients
                       </h2>
                       <span className="rounded-md bg-[#edf0e5] px-2 py-1 text-[10px] text-[#87936f]">
-                        {pantry.filter((i) => i.grams > 0).length} items
+                        {pantry.length} items
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -733,7 +808,7 @@ export default function DapurMate({
                     </p>
                     <button
                       onClick={() => {
-                        setCategory('Use soon')
+                        setCategory('use-soon')
                         setSelected(urgent.map((i) => i.id))
                         if (sound) playKitchenSound('sizzle')
                       }}
@@ -766,17 +841,21 @@ export default function DapurMate({
                     </div>
                   )}
                   <div className="no-scrollbar mb-4 flex gap-1.5 overflow-auto">
-                    {['All items', 'Use soon', 'Vegetables', 'Protein'].map((c) => (
+                    {[
+                      { id: 'all', label: 'All items' },
+                      { id: 'use-soon', label: 'Use soon' },
+                      ...initialData.categories.map((item) => ({ id: item.id, label: item.name })),
+                    ].map(({ id, label }) => (
                       <button
-                        key={c}
-                        onClick={() => setCategory(c)}
-                        className={`flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-[9px] ${category === c ? 'border-forest bg-forest text-white' : 'border-line bg-white text-muted hover:border-[#b8c7aa]'}`}
+                        key={id}
+                        onClick={() => setCategory(id)}
+                        className={`flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-[9px] ${category === id ? 'border-forest bg-forest text-white' : 'border-line bg-white text-muted hover:border-[#b8c7aa]'}`}
                       >
-                        {c === 'Use soon' && <Clock3 size={10} />}
-                        {c}
-                        {c === 'Use soon' && (
+                        {id === 'use-soon' && <Clock3 size={10} />}
+                        {label}
+                        {id === 'use-soon' && (
                           <span
-                            className={`ml-0.5 rounded-full px-1 text-[7px] ${category === c ? 'bg-white/20' : 'bg-[#f2e9dc] text-[#ac916d]'}`}
+                            className={`ml-0.5 rounded-full px-1 text-[7px] ${category === id ? 'bg-white/20' : 'bg-[#f2e9dc] text-[#ac916d]'}`}
                           >
                             {urgent.length}
                           </span>
@@ -787,52 +866,70 @@ export default function DapurMate({
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                     {displayedItems.map((item) => {
                       const isSelected = selected.includes(item.id)
-                      const isUrgent = item.days <= 2
-                      const CategoryMark = item.category === 'Vegetables'
-                        ? Sprout
-                        : item.category === 'Protein'
-                          ? CookingPot
-                          : Sparkles
+                      const isUrgent = item.grams > 0 && item.days <= 2
                       return (
-                      <button
-                        key={item.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('text/plain', item.id)
-                          e.dataTransfer.effectAllowed = 'copy'
-                        }}
-                        onClick={() => selectItem(item.id)}
-                        aria-pressed={isSelected}
-                        className={`group relative flex min-h-[172px] flex-col items-stretch overflow-hidden rounded-2xl border bg-gradient-to-br from-white via-white to-[#f7f8f1] p-4 text-left shadow-[0_2px_10px_rgba(44,62,36,0.04)] transition-all hover:-translate-y-0.5 hover:border-[#c7d2b9] hover:shadow-[0_10px_24px_rgba(44,62,36,0.09)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40 ${isUrgent ? 'urgent-card' : ''} ${isSelected ? 'border-[#80916b] ring-2 ring-[#80916b]/20' : 'border-[#e7e9de]'}`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[9px] font-semibold ${item.category === 'Vegetables' ? 'bg-[#edf3e5] text-[#72845d]' : item.category === 'Protein' ? 'bg-[#f7eee5] text-[#a27d5c]' : 'bg-[#f0eef8] text-[#81779e]'}`}>
-                            <CategoryMark size={11} strokeWidth={1.8} />
-                            {item.category}
-                          </span>
-                          <span className={`grid size-7 shrink-0 place-items-center rounded-full transition-colors ${isSelected ? 'bg-forest text-white' : 'bg-white text-[#a0aa92] ring-1 ring-[#e4e8dd] group-hover:text-forest'}`}>
-                            {isSelected ? <Check size={14} strokeWidth={2.5} /> : <Plus size={14} />}
-                          </span>
-                        </div>
-                        <div className="mt-4 min-w-0">
-                          <h3 className="truncate font-display text-[15px] font-bold leading-tight tracking-[-.3px] text-[#30392d]">{item.name}</h3>
-                          {item.localName && item.localName.toLowerCase() !== item.name.toLowerCase() ? (
-                            <p className="mt-1 truncate text-[10px] text-[#929986]">{item.localName}</p>
-                          ) : (
-                            <p className="mt-1 text-[10px] text-transparent" aria-hidden="true">&nbsp;</p>
-                          )}
-                        </div>
-                        <div className="mt-auto flex items-end justify-between gap-2 border-t border-[#e9ece3] pt-3">
-                          <div>
-                            <p className="text-[8px] font-medium uppercase tracking-[.12em] text-[#a2a895]">In your fridge</p>
-                            <p className="mt-0.5 text-sm font-bold tabular-nums text-[#56634a]">{item.grams}<span className="ml-0.5 text-[10px] font-medium text-[#929986]">g</span></p>
+                        <div
+                          key={item.id}
+                          className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br from-white via-white to-[#f7f8f1] shadow-[0_2px_10px_rgba(44,62,36,0.04)] transition-all hover:-translate-y-0.5 hover:border-[#c7d2b9] hover:shadow-[0_10px_24px_rgba(44,62,36,0.09)] ${isUrgent ? 'urgent-card' : ''} ${isSelected ? 'border-[#80916b] ring-2 ring-[#80916b]/20' : 'border-[#e7e9de]'}`}
+                        >
+                          <button
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', item.id)
+                              e.dataTransfer.effectAllowed = 'copy'
+                            }}
+                            onClick={() => selectItem(item.id)}
+                            disabled={item.grams <= 0}
+                            aria-pressed={isSelected}
+                            className="flex min-h-[158px] w-full flex-col items-stretch p-4 text-left disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-forest/40"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#edf3e5] px-2.5 py-1 text-[9px] font-semibold text-[#72845d]">
+                                <Sparkles size={11} strokeWidth={1.8} />
+                                {item.category.name}
+                              </span>
+                              <span className={`grid size-7 shrink-0 place-items-center rounded-full transition-colors ${isSelected ? 'bg-forest text-white' : 'bg-white text-[#a0aa92] ring-1 ring-[#e4e8dd] group-hover:text-forest'}`}>
+                                {isSelected ? <Check size={14} strokeWidth={2.5} /> : <Plus size={14} />}
+                              </span>
+                            </div>
+                            <div className="mt-4 min-w-0">
+                              <h3 className="truncate font-display text-[15px] font-bold leading-tight tracking-[-.3px] text-[#30392d]">{item.name}</h3>
+                              {item.localName && item.localName.toLowerCase() !== item.name.toLowerCase() && (
+                                <p className="mt-1 truncate text-[10px] text-[#929986]">{item.localName}</p>
+                              )}
+                            </div>
+                            <div className="mt-auto flex items-end justify-between gap-2 border-t border-[#e9ece3] pt-3">
+                              <div>
+                                <p className="text-[8px] font-medium uppercase tracking-[.12em] text-[#a2a895]">In your fridge</p>
+                                <p className="mt-0.5 text-sm font-bold tabular-nums text-[#56634a]">{item.grams}<span className="ml-0.5 text-[10px] font-medium text-[#929986]">g</span>{item.grams === 0 && <span className="ml-1.5 text-[8px] font-semibold text-[#a16d59]">Out of stock</span>}</p>
+                              </div>
+                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${isUrgent ? 'bg-[#fbefe4] text-[#ad7956]' : 'bg-[#f1f4ea] text-[#81906b]'}`}>
+                                <Clock3 size={10} />
+                                {item.days <= 0 ? 'Use today' : `${item.days}d left`}
+                              </span>
+                            </div>
+                          </button>
+                          <div className="flex items-center justify-end gap-1 border-t border-[#e9ece3] px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => startEditingPantryItem(item)}
+                              aria-label={`Edit ${item.name}`}
+                              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-[10px] font-medium text-[#72845d] transition hover:bg-[#edf3e5]"
+                            >
+                              <Pencil size={12} />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              aria-label={`Remove ${item.name}`}
+                              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-[10px] font-medium text-[#a16d59] transition hover:bg-[#fbefe9]"
+                            >
+                              <Trash2 size={12} />
+                              Remove
+                            </button>
                           </div>
-                          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${isUrgent ? 'bg-[#fbefe4] text-[#ad7956]' : 'bg-[#f1f4ea] text-[#81906b]'}`}>
-                            <Clock3 size={10} />
-                            {item.days <= 0 ? 'Use today' : `${item.days}d left`}
-                          </span>
                         </div>
-                      </button>
                       )
                     })}
                   </div>
@@ -849,7 +946,7 @@ export default function DapurMate({
                         <button
                           className="mt-4 text-xs font-semibold text-forest"
                           onClick={() => {
-                            setCategory('All items')
+                            setCategory('all')
                             setSearch('')
                           }}
                         >
@@ -889,7 +986,7 @@ export default function DapurMate({
                   </div>
                   <p className="mt-3 flex items-center justify-center gap-1.5 text-[8px] text-[#aaa994]">
                     <ShieldCheck size={11} />
-                    Expiry dates are demo estimates, not food-safety guarantees.
+                    Use-by dates are rough estimates. Check food before cooking.
                   </p>
                 </section>
                 <section className="overflow-hidden rounded-[18px] border border-[#e1e6d7] bg-white">
@@ -936,16 +1033,17 @@ export default function DapurMate({
                         ? 'A little magic in the making'
                         : 'Your next meal starts here'}
                     </div>
-                    <WokArt active={picked.length > 0}>
+                  <WokArt active={picked.length > 0} fullness={wokFillPercent}>
                       {picked.slice(0, 4).map((i, index) => (
                         <motion.span
-                          initial={{ y: -30, opacity: 0, scale: 0.6 }}
-                          animate={{ y: 0, opacity: 1, scale: 1 }}
+                          initial={{ y: -18, opacity: 0, scale: 0.75, rotate: index % 2 ? 7 : -7 }}
+                          animate={{ y: 0, opacity: 1, scale: 1, rotate: index % 2 ? 3 : -3 }}
+                          transition={{ type: 'spring', stiffness: 300, damping: 18, delay: index * 0.06 }}
                           key={i.id}
                           className="max-w-full"
                         >
-                          <span className={`block max-w-[92px] truncate rounded-full border px-2 py-1 font-display text-[9px] font-bold uppercase tracking-[.06em] text-[#354334] shadow-[0_2px_5px_rgba(0,0,0,0.18)] ${['border-[#f5e5b7] bg-[#f5e5b7]', 'border-[#dbe7c4] bg-[#dbe7c4]', 'border-[#f2d9c3] bg-[#f2d9c3]', 'border-[#d9e6e5] bg-[#d9e6e5]'][index]}`}
-                          >
+                          <span className={`flex max-w-[96px] items-center gap-1 truncate rounded-full border border-white/70 px-2.5 py-1.5 font-display text-[10px] font-semibold tracking-[-.1px] text-[#354334] shadow-[0_3px_8px_rgba(0,0,0,0.2)] ring-1 ring-black/5 ${['bg-[#f5e5b7]', 'bg-[#dbe7c4]', 'bg-[#f2d9c3]', 'bg-[#d9e6e5]'][index]}`}>
+                            <Sparkles size={9} className="shrink-0 text-[#9b8150]" />
                             {i.name}
                           </span>
                         </motion.span>
@@ -970,12 +1068,40 @@ export default function DapurMate({
                       )}
                     </div>
                     {picked.length > 0 && (
-                      <p aria-live="polite" className="mt-1 text-[9px] font-medium text-[#7e8d68]">
+                      <p aria-live="polite" className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#fffaf0] px-3 py-1 font-editorial text-[10px] italic text-[#8a7655] shadow-sm ring-1 ring-[#efe5d0]">
+                        <Sparkles size={10} className="text-[#c5a45f]" />
                         {picked.length === 1
                           ? `${picked[0].name} is in the wok!`
                           : `${picked.length} ingredients are in the mix!`}
+                        <Sparkles size={10} className="text-[#c5a45f]" />
                       </p>
                     )}
+                    <div className="mt-2 w-full max-w-[230px] rounded-xl border border-white/80 bg-white/75 px-3 py-2 shadow-sm">
+                      <div className="mb-1.5 flex items-center justify-between text-[9px]">
+                        <span className="inline-flex items-center gap-1 font-medium text-[#72805f]">
+                          <Flame size={11} className={wokFillPercent ? 'text-[#d99355]' : 'text-[#aab19c]'} />
+                          Wok fullness
+                        </span>
+                        <span className="font-semibold tabular-nums text-[#687553]">{wokFillPercent}%</span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label="Wok fullness"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={wokFillPercent}
+                        aria-valuetext={`${wokFillPercent}% full`}
+                        className="h-2 overflow-hidden rounded-full bg-[#e8ecdf]"
+                      >
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#a7bc83] via-[#d8b66d] to-[#e58c52] transition-[width] duration-500 ease-out"
+                          style={{ width: `${wokFillPercent}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-center text-[8px] text-[#939b84]">
+                        {wokFillPercent >= 80 ? 'Hearty and full — give it a gentle stir!' : wokFillPercent > 0 ? 'A little more in the mix?' : 'Add ingredients to start the simmer.'}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between px-5 py-3">
                     <span className="text-[9px] text-muted">
@@ -1080,6 +1206,12 @@ export default function DapurMate({
                         })
                       }
                     />
+                    {hasProteinSelected && preferences.time < 25 && (
+                      <div role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-[#efd4b9] bg-[#fff6eb] px-3 py-2.5 text-[9px] leading-5 text-[#946b46]">
+                        <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                        <span>Protein is in your wok and your time limit is under 25 minutes. Review the recipe steps and allow enough time to cook it through.</span>
+                      </div>
+                    )}
                     <button
                       onClick={generate}
                       disabled={!picked.length || isGenerating}
@@ -1089,9 +1221,6 @@ export default function DapurMate({
                       {isGenerating ? 'A little kitchen magic…' : 'Find my next meal'}
                       {!isGenerating && <ArrowRight size={14} className="ml-2" />}
                     </button>
-                    <p className="mt-2.5 text-center text-[7px] text-[#a7ac9a]">
-                      Demo suggestions · No AI or backend connected
-                    </p>
                   </div>
                 </section>
               </div>
@@ -1144,7 +1273,7 @@ export default function DapurMate({
                   ))}
                 </div>
                 <span className="rounded-full bg-[#f0eddf] px-3 py-1.5 text-[9px] text-[#a59473]">
-                  Local demo feed · not shared online
+                  Recipes from other kitchens
                 </span>
               </div>
               <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
@@ -1157,7 +1286,7 @@ export default function DapurMate({
                       <div>
                         <p className="text-xs font-semibold">{card.chef}</p>
                         <p className="text-[9px] text-muted">
-                          {card.date === 'Sample Chef Card' ? card.date : 'From your kitchen'}
+                          {card.date === 'Sample Chef Card' ? 'Community cook' : 'From your kitchen'}
                         </p>
                       </div>
                     </div>
@@ -1388,7 +1517,7 @@ export default function DapurMate({
               <Sprout size={12} />A little kinder to your wallet. A lot kinder to the planet.
             </span>
             <span>
-              Made for real Malaysian kitchens.<span className="mx-2">·</span>Frontend demo
+              Made for real Malaysian kitchens.
             </span>
           </footer>
         </main>
@@ -1415,7 +1544,7 @@ export default function DapurMate({
         )}
       </AnimatePresence>
       {modal === 'receipt' && (
-        <Dialog onClose={() => setModal(null)} title="Receipt scanner demo">
+        <Dialog onClose={() => setModal(null)} title="Receipt scanner">
           <div className="p-7 sm:p-9">
             <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-sage-light text-sage">
               <ScanLine size={25} />
@@ -1434,7 +1563,7 @@ export default function DapurMate({
               {receiptStage === 'done'
                 ? 'Your matched groceries are stocked. Now let’s give them a delicious next chapter.'
                 : receiptStage === 'review'
-                  ? 'Review the sample items before adding them. Weights and shelf life are estimates.'
+                  ? 'Review the matched groceries before adding them. Estimated quantities and use-by days are labelled.'
                   : 'Upload a receipt photo to extract its text. Review the lines, then ask the grocery matcher to build your pantry list.'}
             </p>
             {receiptStage === 'start' ? (
@@ -1447,23 +1576,22 @@ export default function DapurMate({
                   onChange={onFileChange}
                 />
                 {receiptPreview ? (
-                  <div className="mb-4 rounded-xl border border-line bg-white p-4">
-                    <Image
-                      src={receiptPreview}
-                      alt="Receipt photo preview"
-                      width={400}
-                      height={250}
-                      className="mx-auto max-h-48 w-auto object-contain"
-                    />
-                    <p className="mt-3 text-center text-[10px] text-muted">
-                      The photo is used to extract text. Grocery matching waits until you press the button below.
-                    </p>
+                  <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3">
+                    <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-sage-light text-sage">
+                      <FileImage size={18} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium">{receiptFileName}</p>
+                      <p className="text-[10px] text-muted">
+                        {isScanning ? 'Extracting text…' : 'Ready to match'}
+                      </p>
+                    </div>
                     <button
                       disabled={isScanning || isMatchingReceipt}
                       onClick={() => fileRef.current?.click()}
-                      className="mt-2 w-full text-center text-[10px] text-sage"
+                      className="shrink-0 text-[10px] text-sage disabled:opacity-40"
                     >
-                      {isScanning ? "Scanning..." : "Choose another image"}
+                      Change
                     </button>
                   </div>
                 ) : (
@@ -1532,34 +1660,43 @@ export default function DapurMate({
             ) : receiptStage === 'review' ? (
               <>
                 <div className="mb-5 space-y-2">
-                  {receiptItems.map((item, index) => (
-                    <button
-                      key={`${index}`}
-                      onClick={() =>
-                        setReceiptChosen((prev) =>
-                          prev.includes(item.id)
-                            ? prev.filter((i) => i !== item.id)
-                            : [...prev, item.id],
-                        )
-                      }
-                      className="flex w-full items-center gap-3 rounded-xl border border-line bg-white p-3"
-                    >
-                      <Food icon={item.icon} name={item.name} className="size-14" />
-                      <div className="text-left">
-                        <p className="text-sm font-semibold">{item.name}</p>
-                        <p className="mt-1 text-[10px] text-muted">
-                          {item.quantityDescription ?? (item.grams > 0 ? `${item.grams}g` : 'Quantity not stated')} · approx. {item.days} days in fridge
-                        </p>
-                        {item.localName && item.localName !== item.name && <p className="text-[10px] text-sage">{item.localName}</p>}
-                        <p className="mt-1 text-[9px] text-muted/80">Receipt: {item.originalDescription}</p>
-                      </div>
-                      <span
-                        className={`ml-auto grid size-5 place-items-center rounded-full border ${receiptChosen.includes(item.id) ? 'border-forest bg-forest text-white' : 'border-line'}`}
+                  {receiptItems.map((item, index) => {
+                    const chosen = receiptChosen.includes(item.id)
+                    return (
+                      <button
+                        key={`${index}`}
+                        onClick={() =>
+                          setReceiptChosen((prev) =>
+                            prev.includes(item.id)
+                              ? prev.filter((i) => i !== item.id)
+                              : [...prev, item.id],
+                          )
+                        }
+                        className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${chosen ? 'border-forest/30 bg-forest/5' : 'border-line bg-white'}`}
                       >
-                        {receiptChosen.includes(item.id) && <Check size={12} />}
-                      </span>
-                    </button>
-                  ))}
+                        <div className={`mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg text-xs font-bold ${chosen ? 'bg-forest/10 text-forest' : 'bg-[#f4f6ed] text-muted'}`}>
+                          {item.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-semibold leading-tight">{item.name}</p>
+                            {item.localName && item.localName !== item.name && (
+                              <span className="text-[9px] font-medium text-sage">{item.localName}</span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[10px] text-muted">
+                            {item.quantityDescription ?? (item.grams > 0 ? `${item.grams}g` : 'Qty not stated')} · {item.days}d shelf life
+                          </p>
+                          <p className="mt-0.5 truncate text-[9px] text-muted/60">{item.originalDescription}</p>
+                        </div>
+                        <span
+                          className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${chosen ? 'border-forest bg-forest text-white' : 'border-line'}`}
+                        >
+                          {chosen && <Check size={11} />}
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
                 <button
                   onClick={handleStockReceiptItems}
@@ -1577,15 +1714,15 @@ export default function DapurMate({
               </>
             ) : (
               <>
-                <div className="mb-6 flex justify-center">
-                  {receiptItems
-                    .filter((i) => receiptChosen.includes(i.id))
-                    .map((i) => (
-                      <Food key={i.id} icon={i.icon} name={i.name} className="size-24" />
-                    ))}
+                <div className="mb-6 flex flex-col items-center gap-2 rounded-xl bg-sage-light py-7 text-center">
+                  <div className="grid size-10 place-items-center rounded-full bg-forest text-white">
+                    <Check size={20} />
+                  </div>
+                  <p className="text-sm font-semibold text-forest">Fridge stocked!</p>
+                  <p className="text-[11px] text-muted">{receiptChosen.length} {receiptChosen.length === 1 ? 'item' : 'items'} added to your fridge.</p>
                 </div>
                 <button className={`${primaryButton} w-full`} onClick={() => setModal(null)}>
-                  Back to your kitchen
+                  Done
                   <ArrowRight size={16} />
                 </button>
               </>
@@ -1642,13 +1779,13 @@ export default function DapurMate({
             <label className="mb-6 block text-xs font-medium">
               Category
               <select
-                value={addCategory}
-                onChange={(e) => setAddCategory(e.target.value as PantryItem['category'])}
+                value={addCategoryId}
+                onChange={(e) => setAddCategoryId(e.target.value)}
                 className={`${fieldClass} mt-2`}
               >
-                <option>Vegetables</option>
-                <option>Protein</option>
-                <option>Pantry</option>
+                {initialData.categories.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
               </select>
             </label>
             <button disabled={isAddingPantry} type="submit" className={`${primaryButton} w-full`}>
@@ -1656,6 +1793,86 @@ export default function DapurMate({
               {!isAddingPantry && <Plus size={15} />}
             </button>
           </form>
+        </Dialog>
+      )}
+      {editingPantryItem && (
+        <Dialog onClose={() => setEditingPantryItem(null)} title={`Edit ${editingPantryItem.name}`}>
+          <form onSubmit={savePantryItemEdit} className="p-8">
+            <Pencil className="mb-4 text-sage" size={24} />
+            <h2 className="font-display text-2xl font-bold tracking-tight">Adjust your ingredient</h2>
+            <p className="mb-6 mt-2 text-xs text-muted">Update the amount you have or move it to another category.</p>
+            <div className="mb-4 grid grid-cols-2 gap-4">
+              <label className="text-xs font-medium">
+                Quantity (grams)
+                <input
+                  required
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={editGrams}
+                  onChange={(event) => setEditGrams(Number(event.target.value))}
+                  className={`${fieldClass} mt-2`}
+                />
+              </label>
+              <label className="text-xs font-medium">
+                Use within (days)
+                <input
+                  required
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={editDays}
+                  onChange={(event) => setEditDays(Number(event.target.value))}
+                  className={`${fieldClass} mt-2`}
+                />
+              </label>
+            </div>
+            <label className="mb-6 block text-xs font-medium">
+              Category
+              <select
+                required
+                value={editCategoryId}
+                onChange={(event) => setEditCategoryId(event.target.value)}
+                className={`${fieldClass} mt-2`}
+              >
+                {initialData.categories.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+            </label>
+            <button disabled={isSavingPantryEdit} type="submit" className={`${primaryButton} w-full`}>
+              {isSavingPantryEdit ? 'Saving…' : 'Save changes'}
+              {!isSavingPantryEdit && <Check size={15} />}
+            </button>
+          </form>
+        </Dialog>
+      )}
+      {deleteTarget && (
+        <Dialog onClose={() => isDeletingPantryItem ? undefined : setDeleteTarget(null)} title={`Remove ${deleteTarget.name}?`}>
+          <div className="p-8">
+            <Trash2 className="mb-4 text-[#a16d59]" size={24} />
+            <h2 className="font-display text-2xl font-bold tracking-tight">Take it out of your fridge?</h2>
+            <p className="mb-6 mt-2 text-xs leading-6 text-muted">
+              This removes {deleteTarget.name} from your pantry. You can add it again later.
+            </p>
+            <div className="flex gap-3">
+              <button
+                disabled={isDeletingPantryItem}
+                onClick={confirmDeletePantryItem}
+                className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[#a16d59] px-4 text-xs font-semibold text-white transition hover:bg-[#8e5c49] disabled:opacity-50"
+              >
+                {isDeletingPantryItem ? 'Removing…' : 'Remove ingredient'}
+                {!isDeletingPantryItem && <Trash2 size={14} />}
+              </button>
+              <button
+                disabled={isDeletingPantryItem}
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-11 rounded-xl border border-line px-4 text-xs font-semibold text-muted"
+              >
+                Keep it
+              </button>
+            </div>
+          </div>
         </Dialog>
       )}
       {modal === 'help' && (
@@ -1675,7 +1892,7 @@ export default function DapurMate({
             {[
               {
                 title: 'Start with your fridge',
-                text: 'Add ingredients yourself, or try the sample receipt. Use-soon badges help you decide what needs a little love.',
+                text: 'Add ingredients yourself or scan a receipt. Use-soon badges help you decide what needs a little love.',
               },
               {
                 title: 'A little drag. A little sizzle.',
@@ -1696,25 +1913,17 @@ export default function DapurMate({
                 </div>
               </div>
             ))}
-            <div className="my-6 rounded-xl border border-[#e6e0ce] bg-[#f5f0e5] p-4 text-[10px] leading-5 text-[#9c8b6e]">
-              <strong className="font-semibold">A little honesty about this demo.</strong> No
-              backend, live OCR, or AI is connected. Receipt text is matched against a local
-              Malay/English ingredient dictionary. Meal suggestions follow explicit servings, time,
-              spice, equipment, expiry-priority, quantity, and food-safety rules. Pantry, saved
-              recipes, and Chef Cards live only in this browser. Community posts are sample or
-              locally shared cards. Savings are illustrative estimates.
-            </div>
             <details className="mb-6 rounded-xl border border-line bg-white p-4 text-[10px] leading-5 text-muted">
               <summary className="cursor-pointer font-semibold text-forest">
-                See the predefined rulebook
+                How meal ideas work
               </summary>
               <ul className="mt-3 list-disc space-y-1 pl-4">
                 <li>Items with 0–2 days left sort first and count as rescued when used.</li>
-                <li>Receipt lines recognise supported Malay/English terms and explicit weights.</li>
+                <li>Receipt lines are matched into groceries, with estimates labelled when quantity is missing.</li>
                 <li>
                   Choose 1–8 servings; ingredient and seasoning quantities scale with the count.
                 </li>
-                <li>Raw meat requires the 25-minute setting.</li>
+                <li>Protein with a time limit under 25 minutes shows a reminder to review the cooking steps.</li>
                 <li>Equipment changes temperatures, cooking language, and timer lengths.</li>
                 <li>Finishing a meal deducts only the exact tracked ingredient quantities.</li>
               </ul>
@@ -1732,7 +1941,7 @@ export default function DapurMate({
             <Bell size={25} className="mb-5 text-sage" />
             <h2 className="font-display text-2xl font-bold">A little nudge from your fridge.</h2>
             <p className="mb-5 mt-3 text-xs leading-6 text-muted">
-              These ingredients are the first to use in your demo pantry.
+              These are the first ingredients to use in your pantry.
             </p>
             {urgent.length ? (
               urgent.map((i) => (
@@ -1820,7 +2029,7 @@ export default function DapurMate({
             {resetConfirm ? (
               <div className="rounded-xl border border-[#e6d4bd] bg-[#f8eee1] p-4">
                 <p className="mb-4 text-xs leading-6 text-[#9d815b]">
-                  Reset this browser’s demo pantry? This also removes your local Chef Cards and
+                  Reset your pantry? This also removes your local Chef Cards and
                   saved recipes. Download any cards you want to keep first.
                 </p>
                 <div className="flex gap-3">
@@ -1829,7 +2038,7 @@ export default function DapurMate({
                     onClick={resetDemo}
                     className="rounded-lg bg-[#ad7855] px-4 py-2 text-xs text-white"
                   >
-                    {isResetting ? "Resetting..." : "Reset demo"}
+                    {isResetting ? "Resetting..." : "Reset pantry"}
                   </button>
                   <button onClick={() => setResetConfirm(false)} className="text-xs text-muted">
                     Keep my kitchen
@@ -1842,7 +2051,7 @@ export default function DapurMate({
                 className="flex w-full items-center justify-center gap-2 py-3 text-[11px] text-muted"
               >
                 <RotateCcw size={13} />
-                Reset demo kitchen
+                Reset kitchen
               </button>
             )}
           </div>
@@ -2031,7 +2240,7 @@ function CommunityPreview({ card, onOpen }: { card: ChefCard; onOpen: () => void
       <div className="min-w-0">
         <span className="text-[7px] text-[#a2a48d]">
           {card.chef} <span className="mx-1">·</span>
-          {card.date === 'Sample Chef Card' ? 'Sample Chef Card' : 'Your local remix'}
+          {card.date === 'Sample Chef Card' ? 'Community kitchen' : 'Your kitchen remix'}
         </span>
         <h3 className="mt-1 font-display text-[12px] font-bold tracking-[-.2px]">
           {card.meal.title}
@@ -2084,7 +2293,7 @@ function MealDeck({
     setIndex((i) => i + 1)
   }
   return (
-    <Dialog wide title="Your demo meal suggestions" onClose={onClose}>
+    <Dialog wide title="Your meal ideas" onClose={onClose}>
       <div className="p-6 sm:p-8">
         {onBack && (
           <button
@@ -2102,7 +2311,7 @@ function MealDeck({
           Tonight could taste like this.
         </h2>
         <p className="mb-6 text-[10px] text-muted">
-          Review ingredients and quantities before cooking. Recipes use predefined frontend rules.
+          Review ingredients and quantities before cooking.
         </p>
         {meal ? (
           <>
@@ -2575,7 +2784,7 @@ async function downloadCard(card: ChefCard, notify: (text: string) => void) {
     ctx.font = '17px monospace'
     ctx.fillText('SMALL SAVES. BIG HEART.', 360, 930)
     ctx.font = '13px monospace'
-    ctx.fillText('DapurMate frontend demo / saved in this browser', 360, 968)
+    ctx.fillText('DapurMate · Cook with what you have', 360, 968)
     const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Export failed'))), 'image/png'),
     )

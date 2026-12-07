@@ -5,6 +5,11 @@ export type Preferences = {
   equipment: string
 }
 
+export type Category = {
+  id: string
+  name: string
+}
+
 export type PantryItem = {
   id: string
   name: string
@@ -13,13 +18,14 @@ export type PantryItem = {
   scientificName?: string | null
   grams: number
   days: number
-  category: 'Vegetables' | 'Protein' | 'Pantry'
+  category: Category
   icon: string | null
 }
 
 export type ReceiptIngredient = Omit<PantryItem, 'id'> & {
   id: string
   ingredientId: string
+  categoryId: string
   originalDescription: string
   quantityDescription: string | null
   scientificName: string | null
@@ -27,6 +33,8 @@ export type ReceiptIngredient = Omit<PantryItem, 'id'> & {
   productIdentity: string | null
   aliases: { name: string; language: string }[]
 }
+
+export type ReceiptIngredientDraft = Omit<ReceiptIngredient, 'id' | 'ingredientId' | 'category'>
 
 export type MealUse = { id: string; name: string; grams: number; icon: string | null }
 export type MealPrepStep = { title: string; instruction: string; seconds: number }

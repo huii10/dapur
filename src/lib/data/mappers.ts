@@ -5,6 +5,7 @@ import type {
   PantryItem,
   Meal,
   ChefCard,
+  Category,
 } from './types'
 
 
@@ -79,6 +80,7 @@ export function mapChefCard(row: any): ChefCard {
 export function mapDapurData(data: {
   preferences: any
   pantry: any[]
+  categories: Category[]
   chefCards: any[]
   feedCards: any[]
 }) {
@@ -86,6 +88,7 @@ export function mapDapurData(data: {
   return {
     preferences: mapPreferences(data.preferences),
     pantry: data.pantry.map(mapPantryItem),
+    categories: data.categories,
     chefCards: data.chefCards.map(mapChefCard),
     feedCards: data.feedCards.map(mapChefCard),
   }
